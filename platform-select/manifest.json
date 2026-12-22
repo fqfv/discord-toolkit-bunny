@@ -1,0 +1,1 @@
+{"name": "PlatformSelect", "description": "Escolhe a plataforma do seu status: desktop, celular, web, console ou VR. Port do Discord Toolkit.", "authors": [{"name": "Lucas"}, {"name": "furshe"}], "main": "index.js", "hash": "9f42c130ca16f0647f4020e3ff69754b2945dab63ef015cfa4d220190e9e1694", "vendetta": {"icon": "ic_devices_24px"}}
