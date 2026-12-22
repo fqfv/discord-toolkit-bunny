@@ -15,6 +15,20 @@
     embedded: { icon: "🎮", label: "Console" },
     vr: { icon: "🥽", label: "VR" },
   };
+  const STATUS_COLORS = {
+    online: "#23a55a",
+    idle: "#f0b232",
+    dnd: "#f23f43",
+    offline: "#80848e",
+    invisible: "#80848e",
+  };
+  const ASSET_NAMES = {
+    desktop: "ic_monitor_24px",
+    mobile: "ic_mobile_device",
+    web: "ic_globe_24px",
+    embedded: "ic_game_controller_24px",
+    vr: "ic_vr_headset_24px",
+  };
   const STATUS_LABELS = {
     online: "online",
     idle: "ausente",
@@ -82,18 +96,32 @@
   function platformsOf(userId) {
     let clientStatus = clientStatusByUser.get(String(userId));
     if (!clientStatus) {
-      // Tenta a store de presença do próprio Discord.
       try {
-        const PresenceStore = metro.findByStoreName("PresenceStore");
-        if (PresenceStore) {
-          if (typeof PresenceStore.getClientStatus === "function") {
-            clientStatus = PresenceStore.getClientStatus(userId);
+        const UserStore = metro.findByStoreName("UserStore");
+        const me =
+          UserStore && UserStore.getCurrentUser && UserStore.getCurrentUser();
+        if (me && String(me.id) === String(userId)) {
+          const SessionsStore = metro.findByStoreName("SessionsStore");
+          const sessions =
+            SessionsStore &&
+            SessionsStore.getSessions &&
+            SessionsStore.getSessions();
+          if (sessions) {
+            clientStatus = {};
+            for (const session of Object.values(sessions)) {
+              const client =
+                session && session.clientInfo && session.clientInfo.client;
+              if (client && client !== "unknown") {
+                clientStatus[client] = session.status;
+              }
+            }
           }
-          if (!clientStatus && typeof PresenceStore.getState === "function") {
+        }
+        if (!clientStatus || !Object.keys(clientStatus).length) {
+          const PresenceStore = metro.findByStoreName("PresenceStore");
+          if (PresenceStore && typeof PresenceStore.getState === "function") {
             const state = PresenceStore.getState() || {};
-            const map =
-              state.clientStatuses || state.clientStatus || state.presences;
-            if (map) clientStatus = map[userId] && (map[userId].clientStatus || map[userId]);
+            if (state.clientStatuses) clientStatus = state.clientStatuses[userId];
           }
         }
       } catch (e) {}
@@ -176,6 +204,106 @@
     } catch (e) {}
   }
 
+  function platformIconsElement(userId, size) {
+    const React = metro.common.React;
+    const RN = metro.common.ReactNative;
+    const platforms = platformsOf(userId);
+    if (!platforms.length) return null;
+    const iconSize = Math.max(12, Math.min(20, Math.round((size || 40) * 0.42)));
+    return React.createElement(
+      RN.View,
+      {
+        key: "platform-indicators",
+        style: {
+          position: "absolute",
+          right: -4,
+          bottom: -4,
+          flexDirection: "row",
+          backgroundColor: "#1e1f22",
+          borderRadius: 999,
+          paddingHorizontal: 2,
+          paddingVertical: 1,
+        },
+      },
+      ...platforms.map((p) => {
+        const assetId =
+          ui.assets && ui.assets.getAssetIDByName
+            ? ui.assets.getAssetIDByName(ASSET_NAMES[p.platform])
+            : null;
+        const color =
+          STATUS_COLORS[
+            Object.keys(STATUS_LABELS).find((k) => STATUS_LABELS[k] === p.status)
+          ] || "#23a55a";
+        return assetId
+          ? React.createElement(RN.Image, {
+              key: p.platform,
+              source: assetId,
+              style: { width: iconSize, height: iconSize, tintColor: color },
+            })
+          : React.createElement(
+              RN.Text,
+              { key: p.platform, style: { fontSize: iconSize - 2 } },
+              p.icon
+            );
+      })
+    );
+  }
+
+  function patchAvatar() {
+    try {
+      if (!patcher || !patcher.after) return false;
+      const candidates = [];
+      try {
+        const byName = metro.findByName && metro.findByName("Avatar", false);
+        if (byName) candidates.push(byName);
+      } catch (e) {}
+      try {
+        const byProps = metro.findByProps && metro.findByProps("Avatar");
+        if (byProps) candidates.push(byProps);
+      } catch (e) {}
+      let patched = false;
+      for (const candidate of candidates) {
+        const target =
+          candidate && typeof candidate.default === "function"
+            ? candidate
+            : typeof candidate === "function"
+              ? { default: candidate }
+              : null;
+        if (!target) continue;
+        const unpatch = patcher.after("default", target, (args, res) => {
+          try {
+            if (!setting("enabled") || !res) return res;
+            const props = (args && args[0]) || {};
+            const userId =
+              (props.user && props.user.id) || props.userId || props.id;
+            if (!userId) return res;
+            if (props.status === undefined && !props.showStatus && !props.isMobileOnline)
+              return res;
+            const icons = platformIconsElement(userId, props.size);
+            if (!icons) return res;
+            const React = metro.common.React;
+            const RN = metro.common.ReactNative;
+            return React.createElement(
+              RN.View,
+              { style: { position: "relative" } },
+              res,
+              icons
+            );
+          } catch (e) {
+            return res;
+          }
+        });
+        if (unpatch) {
+          unpatches.push(unpatch);
+          patched = true;
+        }
+      }
+      return patched;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function Settings() {
     const React = metro.common.React;
     const RN = metro.common.ReactNative;
@@ -231,9 +359,10 @@
     onLoad() {
       subscribeAll();
       const ok = patchProfileSheet();
+      patchAvatar();
       toast(
         ok
-          ? "PlatformIndicators v0.1.0 ativado"
+          ? "PlatformIndicators v0.2.0 ativado"
           : "PlatformIndicators: não consegui preparar o perfil"
       );
     },
