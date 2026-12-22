@@ -1,0 +1,1 @@
+{"name": "ValidUsers", "description": "Corrige menções de usuários fora do cache, mostrando o nome certo. Port do Discord Toolkit.", "authors": [{"name": "Lucas"}, {"name": "furshe"}], "main": "index.js", "hash": "9721d1f02e35006757c4d2b075db08b5beb3cb550f96c120ba804aede03d2100", "vendetta": {"icon": "ic_person_24px"}}
