@@ -8,7 +8,39 @@
   const storage = (plugin && plugin.storage) || {};
   const SOCKET_ID = "DiscordToolkitRichPresence";
 
+  const MOONHAVEN_URL = "https://playmoonhaven.com";
+  const MOONHAVEN_ASSETS = {
+    large_image:
+      "mp:app-icons/1465579231680528541/60e7ffd5f5036fa1d91ed53a365f9a55.png?size=128",
+    large_text: "Moonhaven",
+    large_url: MOONHAVEN_URL + "/",
+  };
   const PRESETS = [
+    {
+      id: "moonhaven",
+      name: "Moonhaven",
+      appId: "1465579231680528541",
+      url: MOONHAVEN_URL,
+      assets: MOONHAVEN_ASSETS,
+      variants: [
+        {
+          id: "lobby",
+          label: "Lobby",
+          details: "Waiting for Players",
+          state: "In Lobby",
+          party: { id: "moonhaven-lobby-333", size: [1, 4] },
+          button: { label: "Join", url: MOONHAVEN_URL },
+        },
+        { id: "world_solo", label: "In a World · Solo", details: "In a World", state: "Solo" },
+        {
+          id: "world_coop",
+          label: "In a World · Co-op",
+          details: "In a World",
+          state: "Co-op",
+          party: { size: [2, 4] },
+        },
+      ],
+    },
     { id: "roblox", name: "Roblox", appId: "363445589247131668" },
     { id: "lol", name: "League of Legends", appId: "401518684763586560" },
     { id: "valorant", name: "VALORANT", appId: "700136079562375258" },
@@ -34,7 +66,8 @@
 
   const DEFAULTS = {
     enabled: true,
-    preset: "roblox",
+    preset: "moonhaven",
+    variant: "lobby",
     customName: "",
     customAppId: "",
     details: "",
@@ -51,6 +84,13 @@
   try {
     for (const key of Object.keys(DEFAULTS)) {
       if (storage[key] === undefined) storage[key] = DEFAULTS[key];
+    }
+  } catch (e) {}
+  try {
+    if (!storage.moonhavenDefaultApplied) {
+      storage.preset = "moonhaven";
+      storage.variant = "lobby";
+      storage.moonhavenDefaultApplied = true;
     }
   } catch (e) {}
   function setting(key) {
@@ -90,10 +130,18 @@
       flags: 0,
     };
     if (appId) activity.application_id = appId;
-    const details = setting("details").trim();
-    const state = setting("state").trim();
+    const variant =
+      preset.variants &&
+      (preset.variants.find((v) => v.id === setting("variant")) || preset.variants[0]);
+    if (preset.url) activity.url = preset.url;
+    const details = setting("details").trim() || (variant && variant.details) || "";
+    const state = setting("state").trim() || (variant && variant.state) || "";
     if (details) activity.details = details;
     if (state) activity.state = state;
+    if (variant && variant.button) {
+      activity.buttons = [variant.button.label];
+      activity.metadata = { button_urls: [variant.button.url] };
+    }
     if (activity.type === 1 && setting("streamUrl").trim()) {
       activity.url = setting("streamUrl").trim();
     }
@@ -107,11 +155,15 @@
     const max = parseInt(setting("partyMax"), 10);
     if (Number.isFinite(size) && Number.isFinite(max) && max > 0) {
       activity.party = { size: [Math.max(0, size), max] };
+    } else if (variant && variant.party) {
+      activity.party = variant.party;
     }
     const largeImage = setting("largeImage").trim();
     if (largeImage) {
       activity.assets = { large_image: largeImage };
       if (setting("largeText").trim()) activity.assets.large_text = setting("largeText").trim();
+    } else if (preset.assets) {
+      activity.assets = preset.assets;
     }
     return activity;
   }
@@ -274,6 +326,18 @@
       ),
     ];
 
+    const activePreset = PRESETS.find((p) => p.id === setting("preset"));
+    if (activePreset && activePreset.variants) {
+      children.push(
+        sectionTitle("MODO"),
+        ...activePreset.variants.map((variant) =>
+          choiceRow(variant.label, setting("variant") === variant.id, () =>
+            set("variant", variant.id, true)
+          )
+        )
+      );
+    }
+
     if (setting("preset") === "custom") {
       children.push(
         row("Nome personalizado", "Nome que aparece no status.", input("customName", "Meu jogo")),
@@ -351,7 +415,7 @@
           dispatcher.subscribe("CONNECTION_OPEN", onConnectionOpen);
         }
       } catch (e) {}
-      toast("RichPresence v0.1.0 ativado");
+      toast("RichPresence v0.1.1 ativado");
     },
     onUnload() {
       if (applyTimer) clearTimeout(applyTimer);
