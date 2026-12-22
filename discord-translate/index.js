@@ -14,6 +14,9 @@
     casualLowercase: true,
     removeFinalPeriod: true,
     expandSlang: true,
+    translateIncoming: true,
+    incomingReplaceOnly: false,
+    receivedTargetLanguage: "pt",
   };
   try {
     for (const key of Object.keys(DEFAULTS)) {
@@ -121,18 +124,25 @@
   }
 
   function parseGoogleResponse(data) {
-    // Mesmo formato tratado na extensão: [["texto traduzido","pt"]]
+    // Mesmo formato tratado na extensão: [["texto traduzido","en"]]
+    // O segundo item é o idioma detectado do texto original.
     if (Array.isArray(data) && Array.isArray(data[0]) && typeof data[0][0] === "string") {
-      return data
-        .filter((part) => Array.isArray(part) && typeof part[0] === "string")
-        .map((part) => part[0])
-        .join("");
+      return {
+        text: data
+          .filter((part) => Array.isArray(part) && typeof part[0] === "string")
+          .map((part) => part[0])
+          .join(""),
+        detected: typeof data[0][1] === "string" ? data[0][1] : null,
+      };
     }
     if (Array.isArray(data) && data.every((part) => typeof part === "string" || part == null)) {
-      return data.filter((part) => typeof part === "string").join("");
+      return { text: data.filter((part) => typeof part === "string").join(""), detected: null };
     }
     if (data && Array.isArray(data.sentences)) {
-      return data.sentences.map((s) => (s && s.trans) || "").join("");
+      return {
+        text: data.sentences.map((s) => (s && s.trans) || "").join(""),
+        detected: data.src || null,
+      };
     }
     throw new Error("resposta inesperada do Google Translate");
   }
@@ -146,9 +156,22 @@
     const response = await fetch(GOOGLE_TRANSLATE_URL + params);
     if (!response.ok) throw new Error("Google Translate respondeu " + response.status);
     const data = await response.json();
-    const translated = parseGoogleResponse(data).trim();
+    const parsed = parseGoogleResponse(data);
+    const translated = parsed.text.trim();
     if (!translated) throw new Error("tradução vazia");
     return translated;
+  }
+
+  async function translateWithDetect(text, targetLanguage) {
+    const params =
+      "?client=dict-chrome-ex" +
+      "&sl=auto" +
+      "&tl=" + encodeURIComponent(targetLanguage || "pt") +
+      "&q=" + encodeURIComponent(text);
+    const response = await fetch(GOOGLE_TRANSLATE_URL + params);
+    if (!response.ok) throw new Error("Google Translate respondeu " + response.status);
+    const parsed = parseGoogleResponse(await response.json());
+    return { text: parsed.text.trim(), detected: parsed.detected };
   }
 
   function casualStyle(text) {
@@ -203,6 +226,139 @@
     };
   }
 
+  // ---- Mensagens recebidas ----
+  // Traduz o que os outros mandam para português e mostra embaixo da
+  // mensagem original (ou substitui, se a opção estiver ligada).
+  // Mensagens já em português são ignoradas pelo idioma detectado.
+  const incomingDone = new Set();
+  let fluxDispatcher = null;
+  let currentUserId = null;
+
+  function getFluxDispatcher() {
+    if (fluxDispatcher) return fluxDispatcher;
+    try {
+      fluxDispatcher =
+        (metro.common && metro.common.FluxDispatcher) ||
+        metro.findByProps("dispatch", "subscribe") ||
+        null;
+    } catch (e) {
+      fluxDispatcher = null;
+    }
+    return fluxDispatcher;
+  }
+
+  function getCurrentUserId() {
+    if (currentUserId) return currentUserId;
+    try {
+      const UserStore = metro.findByStoreName && metro.findByStoreName("UserStore");
+      const me = UserStore && UserStore.getCurrentUser && UserStore.getCurrentUser();
+      if (me && me.id) currentUserId = me.id;
+    } catch (e) {}
+    return currentUserId;
+  }
+
+  function shouldTranslateIncoming(message) {
+    if (!setting("translateIncoming") || !message) return false;
+    if (typeof message.content !== "string" || !message.content.trim()) return false;
+    if (message.content.length > 1500) return false;
+    if (message.content.indexOf("\n\u{1F310} ") !== -1) return false;
+    // Só mensagem normal e resposta; ignora sistema, chamada, pin etc.
+    if (message.type !== undefined && message.type !== 0 && message.type !== 19) return false;
+    const authorId = message.author && message.author.id;
+    if (authorId && authorId === getCurrentUserId()) return false;
+    if (message.id && incomingDone.has(message.id + ":" + message.content.length)) return false;
+    return shouldTranslate(message.content);
+  }
+
+  async function translateIncomingMessage(message) {
+    if (!shouldTranslateIncoming(message)) return null;
+    const key = message.id ? message.id + ":" + message.content.length : null;
+    if (key) {
+      incomingDone.add(key);
+      if (incomingDone.size > 500) incomingDone.clear();
+    }
+    const target = setting("receivedTargetLanguage") || "pt";
+    const guarded = protect(message.content);
+    const result = await translateWithDetect(guarded.text, target);
+    // Já está no idioma de destino (ex.: português) ou não mudou: ignora.
+    if (result.detected && result.detected.split("-")[0] === target.split("-")[0]) return null;
+    const translated = guarded.restore(result.text);
+    if (!translated || translated.trim() === message.content.trim()) return null;
+    return setting("incomingReplaceOnly")
+      ? translated
+      : message.content + "\n\u{1F310} " + translated;
+  }
+
+  function dispatchTranslated(message, newContent) {
+    const dispatcher = getFluxDispatcher();
+    if (!dispatcher || !dispatcher.dispatch) return false;
+    const updated = {};
+    for (const key of Object.keys(message)) updated[key] = message[key];
+    updated.content = newContent;
+    dispatcher.dispatch({ type: "MESSAGE_UPDATE", message: updated });
+    return true;
+  }
+
+  async function handleIncoming(message) {
+    try {
+      const newContent = await translateIncomingMessage(message);
+      if (newContent) dispatchTranslated(message, newContent);
+    } catch (e) {
+      if (logger && logger.error) logger.error("DiscordTranslate incoming falhou", e);
+    }
+  }
+
+  async function handleIncomingBatch(messages) {
+    if (!Array.isArray(messages)) return;
+    const queue = messages.slice();
+    const workers = [];
+    for (let i = 0; i < 4; i++) {
+      workers.push(
+        (async () => {
+          while (queue.length) {
+            await handleIncoming(queue.shift());
+          }
+        })()
+      );
+    }
+    await Promise.all(workers);
+  }
+
+  function setupIncoming(MessageActions) {
+    const dispatcher = getFluxDispatcher();
+    if (dispatcher && dispatcher.subscribe && dispatcher.unsubscribe) {
+      const onCreate = (event) => {
+        if (event && event.message) handleIncoming(event.message);
+      };
+      const onLoadMessages = (event) => {
+        if (event && event.messages) handleIncomingBatch(event.messages);
+      };
+      dispatcher.subscribe("MESSAGE_CREATE", onCreate);
+      dispatcher.subscribe("LOAD_MESSAGES_SUCCESS", onLoadMessages);
+      unpatches.push(() => {
+        try { dispatcher.unsubscribe("MESSAGE_CREATE", onCreate); } catch (e) {}
+        try { dispatcher.unsubscribe("LOAD_MESSAGES_SUCCESS", onLoadMessages); } catch (e) {}
+      });
+      return true;
+    }
+    // Sem FluxDispatcher: traduz antes da mensagem entrar na tela.
+    if (MessageActions && typeof MessageActions.receiveMessage === "function") {
+      unpatches.push(
+        patcher.instead(MessageActions, "receiveMessage", async (args, orig) => {
+          try {
+            const message = args[1];
+            const newContent = await translateIncomingMessage(message);
+            if (newContent && message) message.content = newContent;
+          } catch (e) {}
+          return orig(...args);
+        })
+      );
+      return true;
+    }
+    return false;
+  }
+
+
   function Settings() {
     const React = metro.common.React;
     const RN = metro.common.ReactNative;
@@ -248,6 +404,8 @@
       row("Minúsculas casual", "Deixa a tradução toda em minúsculas, igual na extensão.", toggle("casualLowercase")),
       row("Tirar ponto final", "Remove o ponto no fim da frase traduzida.", toggle("removeFinalPeriod")),
       row("Expandir gírias", "vc, tbm, pra, tô etc. viram a palavra inteira antes de traduzir.", toggle("expandSlang")),
+      row("Traduzir recebidas", "Mensagens dos outros em outro idioma ganham a tradução em português embaixo.", toggle("translateIncoming")),
+      row("Recebidas: só tradução", "Substitui a mensagem recebida pela tradução, sem mostrar o original.", toggle("incomingReplaceOnly")),
       row(
         "Idioma de destino",
         "Código do idioma: en, es, pt, ja...",
@@ -307,6 +465,14 @@
         } catch (e) {
           toast("DiscordTranslate erro (editMessage): " + (e && e.message ? e.message : e));
         }
+      }
+
+      try {
+        if (!setupIncoming(MessageActions)) {
+          toast("DiscordTranslate: tradução de recebidas indisponível neste cliente");
+        }
+      } catch (e) {
+        toast("DiscordTranslate erro (recebidas): " + (e && e.message ? e.message : e));
       }
 
       try {
