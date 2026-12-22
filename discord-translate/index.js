@@ -405,9 +405,7 @@
 
   function setupContextMenu() {
     const LazyActionSheet = metro.findByProps("openLazy", "hideActionSheet");
-    const sheetModule = metro.findByProps("ActionSheetRow");
-    const ActionSheetRow = sheetModule && sheetModule.ActionSheetRow;
-    if (!LazyActionSheet || !ActionSheetRow) return false;
+    if (!LazyActionSheet) return false;
     const React = metro.common.React;
     let icon = null;
     try {
@@ -418,43 +416,83 @@
       }
     } catch (e) {}
 
+    // Acha a lista de botões do menu em qualquer estrutura da árvore:
+    // um array com itens que têm label + onPress (as linhas do menu).
+    function findButtons(node, seen, depth) {
+      if (!node || depth > 12) return null;
+      if (Array.isArray(node)) {
+        const isRows = node.some(
+          (c) => c && c.props && typeof c.props.label === "string" && typeof c.props.onPress === "function"
+        );
+        if (isRows) return node;
+        for (const child of node) {
+          const found = findButtons(child, seen, depth + 1);
+          if (found) return found;
+        }
+        return null;
+      }
+      if (typeof node === "object") {
+        if (seen.has(node)) return null;
+        seen.add(node);
+        const props = node.props || {};
+        const candidates = [props.children, node.children];
+        for (const candidate of candidates) {
+          const found = findButtons(candidate, seen, depth + 1);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+
     unpatches.push(
       patcher.before("openLazy", LazyActionSheet, (args) => {
         const component = args[0];
         const key = args[1];
         const msg = args[2];
-        if (key !== "MessageLongPressActionSheet") return;
+        if (!key || String(key).indexOf("MessageLongPress") === -1) return;
         const message = msg && msg.message;
         if (!message || typeof message.content !== "string") return;
         if (!shouldTranslate(message.content.split("\n\u{1F310} ")[0])) return;
         if (!component || typeof component.then !== "function") return;
 
         component.then((instance) => {
-          const unpatch = patcher.after("default", instance, (a, res) => {
+          const target =
+            instance && typeof instance.default === "function"
+              ? instance
+              : { default: instance };
+          if (typeof target.default !== "function") return;
+          const unpatch = patcher.after("default", target, (a, res) => {
             try {
               React.useEffect(() => () => unpatch(), []);
             } catch (e) {}
             try {
-              const findInReactTree = utils && utils.findInReactTree;
-              if (!findInReactTree) return;
-              const buttons = findInReactTree(
-                res,
-                (x) =>
-                  Array.isArray(x) &&
-                  x.some((c) => c && c.type && c.type.name === "ActionSheetRow")
-              );
-              if (!buttons) return;
+              const buttons = findButtons(res, new Set(), 0);
+              if (!buttons) {
+                toast("Traduzir: não achei os botões do menu (" + key + ")");
+                return;
+              }
               const already = buttons.some(
                 (c) => c && c.props && c.props.label === "Traduzir mensagem"
               );
               if (already) return;
+              // Clona o tipo de uma linha existente do menu (mesmo visual).
+              const sample = buttons.find(
+                (c) => c && c.props && typeof c.props.label === "string"
+              );
+              const RowType = sample && sample.type;
+              if (!RowType) return;
+              let iconElement = sample.props.icon;
+              try {
+                const sheetModule = metro.findByProps("ActionSheetRow");
+                const ActionSheetRow = sheetModule && sheetModule.ActionSheetRow;
+                if (icon && ActionSheetRow && ActionSheetRow.Icon) {
+                  iconElement = React.createElement(ActionSheetRow.Icon, { source: icon });
+                }
+              } catch (e) {}
               buttons.unshift(
-                React.createElement(ActionSheetRow, {
+                React.createElement(RowType, {
                   label: "Traduzir mensagem",
-                  icon:
-                    icon && ActionSheetRow.Icon
-                      ? React.createElement(ActionSheetRow.Icon, { source: icon })
-                      : undefined,
+                  icon: iconElement,
                   onPress: async () => {
                     try { LazyActionSheet.hideActionSheet(); } catch (e) {}
                     toast("Traduzindo...");
@@ -471,6 +509,7 @@
               );
             } catch (e) {
               if (logger && logger.error) logger.error("DiscordTranslate menu falhou", e);
+              toast("Traduzir erro no menu: " + (e && e.message ? e.message : e));
             }
           });
         });
@@ -478,7 +517,6 @@
     );
     return true;
   }
-
 
   function Settings() {
     const React = metro.common.React;
@@ -647,7 +685,7 @@
         if (logger && logger.error) logger.error("DiscordTranslate: comando não registrou", e);
         toast("DiscordTranslate: comando /traduzir indisponível (" + (e && e.message ? e.message : e) + ")");
       }
-      toast("DiscordTranslate ativado");
+      toast("DiscordTranslate v0.3.1 ativado");
     },
     onUnload() {
       for (const unpatch of unpatches) {
