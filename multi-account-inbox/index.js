@@ -22,6 +22,7 @@
     lastCheck: 0,
     accountStatus: {},
     myAccounts: [],
+    autoSave: true,
   };
   try {
     for (const key of Object.keys(DEFAULTS)) {
@@ -146,18 +147,36 @@
     }
   }
 
-  function saveCurrentAccount() {
+  function saveCurrentAccount(silent) {
     const me = currentUser();
     const token = currentToken();
     if (!me || !token) {
-      toast("Não consegui ler a conta atual");
+      if (!silent) toast("Não consegui ler a conta atual");
       return false;
     }
-    const list = (setting("myAccounts") || []).filter((a) => String(a.id) !== String(me.id));
+    const before = setting("myAccounts") || [];
+    const already = before.some(
+      (a) => String(a.id) === String(me.id) && a.token === token
+    );
+    const list = before.filter((a) => String(a.id) !== String(me.id));
     list.push({ id: String(me.id), username: me.username, token });
     try { storage.myAccounts = list; } catch (e) {}
-    toast("Conta " + me.username + " salva aqui");
+    if (!silent || !already) toast("Conta " + me.username + " salva aqui");
     return true;
+  }
+
+  // Salva a conta atual sozinho: assim, toda conta que você logar uma vez
+  // fica pronta pra trocar direto depois, sem digitar email/senha.
+  let connectionHandler = null;
+  function watchConnection() {
+    try {
+      const FluxDispatcher = metro.common && metro.common.FluxDispatcher;
+      if (!FluxDispatcher || !FluxDispatcher.subscribe) return;
+      connectionHandler = () => {
+        if (setting("autoSave")) setTimeout(() => saveCurrentAccount(true), 1500);
+      };
+      FluxDispatcher.subscribe("CONNECTION_OPEN", connectionHandler);
+    } catch (e) {}
   }
 
   async function apiGet(token, path) {
@@ -378,6 +397,13 @@
       row("Notificações", "Aviso na tela quando chegar mensagem nova.", toggle("notifications")),
       row("Incluir menções", "Também avisa menções em servidores.", toggle("checkMentions")),
       row(
+        "Salvar conta automaticamente",
+        "Toda conta que você logar fica salva aqui pra trocar direto depois, sem email/senha.",
+        toggle("autoSave", () => {
+          if (setting("autoSave")) saveCurrentAccount(true);
+        })
+      ),
+      row(
         "Intervalo (minutos)",
         "De quanto em quanto tempo verificar.",
         React.createElement(RN.TextInput, {
@@ -596,11 +622,22 @@
       try {
         registerContaCommand();
       } catch (e) {}
+      try {
+        watchConnection();
+        if (setting("autoSave")) setTimeout(() => saveCurrentAccount(true), 2000);
+      } catch (e) {}
       setTimeout(() => checkAll(false), 3000);
       restartTimer();
-      toast("Multi-account Inbox v0.2.0 ativado");
+      toast("Multi-account Inbox v0.2.1 ativado");
     },
     onUnload() {
+      try {
+        const FluxDispatcher = metro.common && metro.common.FluxDispatcher;
+        if (FluxDispatcher && FluxDispatcher.unsubscribe && connectionHandler) {
+          FluxDispatcher.unsubscribe("CONNECTION_OPEN", connectionHandler);
+        }
+      } catch (e) {}
+      connectionHandler = null;
       if (unregisterCommand) {
         try { unregisterCommand(); } catch (e) {}
         unregisterCommand = null;
