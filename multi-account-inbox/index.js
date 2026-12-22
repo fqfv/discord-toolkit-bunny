@@ -8,7 +8,7 @@
   // Segurança: os tokens das contas salvas são lidos da store do próprio
   // Discord e usados só no cabeçalho Authorization para discord.com.
   // Nunca são exibidos, salvos pelo plugin ou enviados a outro lugar.
-  const { metro, plugin, ui, logger } = vendetta;
+  const { metro, plugin, ui, logger, commands } = vendetta;
   const storage = (plugin && plugin.storage) || {};
   const API = "https://discord.com/api/v9";
 
@@ -21,6 +21,7 @@
     inbox: [],
     lastCheck: 0,
     accountStatus: {},
+    myAccounts: [],
   };
   try {
     for (const key of Object.keys(DEFAULTS)) {
@@ -76,6 +77,87 @@
     } catch (e) {
       return { accounts: [], error: e && e.message ? e.message : String(e) };
     }
+  }
+
+  function currentToken() {
+    try {
+      const store = metro.findByStoreName("AuthenticationStore");
+      if (store && store.getToken && store.getToken()) return store.getToken();
+      const manager = metro.findByProps("getToken", "setToken");
+      if (manager && manager.getToken && manager.getToken()) return manager.getToken();
+    } catch (e) {}
+    return null;
+  }
+
+  function currentUser() {
+    try {
+      const UserStore = metro.findByStoreName("UserStore");
+      return UserStore && UserStore.getCurrentUser && UserStore.getCurrentUser();
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Contas do Discord + contas salvas aqui no plugin (sem duplicar).
+  function allAccounts() {
+    const { accounts, error } = savedAccounts();
+    const byId = new Map();
+    for (const account of accounts) byId.set(account.id, { ...account, source: "discord" });
+    for (const mine of setting("myAccounts") || []) {
+      if (!mine || !mine.id) continue;
+      const existing = byId.get(String(mine.id));
+      if (existing) {
+        if (!existing.hasToken && mine.token) {
+          existing.token = mine.token;
+          existing.hasToken = true;
+        }
+        existing.savedHere = true;
+      } else {
+        byId.set(String(mine.id), {
+          id: String(mine.id),
+          username: mine.username || String(mine.id),
+          token: mine.token || null,
+          hasToken: !!mine.token,
+          source: "plugin",
+          savedHere: true,
+        });
+      }
+    }
+    return { accounts: [...byId.values()], error };
+  }
+
+  function switchTo(account) {
+    if (!account.hasToken) {
+      toast("Sem sessão salva pra " + account.username + " — entre nela pelo Discord primeiro");
+      return false;
+    }
+    try {
+      const auth = metro.findByProps("switchAccountToken");
+      if (!auth || typeof auth.switchAccountToken !== "function") {
+        toast("Trocar de conta não disponível nesta versão do Discord");
+        return false;
+      }
+      toast("Trocando pra " + account.username + "…");
+      auth.switchAccountToken(account.token);
+      return true;
+    } catch (e) {
+      toast("Erro ao trocar: " + (e && e.message ? e.message : e));
+      return false;
+    }
+  }
+
+  function saveCurrentAccount() {
+    const me = currentUser();
+    const token = currentToken();
+    if (!me || !token) {
+      toast("Não consegui ler a conta atual");
+      return false;
+    }
+    const list = (setting("myAccounts") || []).filter((a) => String(a.id) !== String(me.id));
+    list.push({ id: String(me.id), username: me.username, token });
+    try { storage.myAccounts = list; } catch (e) {}
+    toast("Conta " + me.username + " salva aqui");
+    return true;
   }
 
   async function apiGet(token, path) {
@@ -196,7 +278,7 @@
     checking = true;
     try {
       const me = currentUserId();
-      const { accounts, error } = savedAccounts();
+      const { accounts, error } = allAccounts();
       const others = accounts.filter((a) => a.id !== me);
       const seen = { ...(setting("seen") || {}) };
       const firstRun = Object.keys(seen).length === 0;
@@ -286,7 +368,7 @@
       );
 
     const me = currentUserId();
-    const { accounts, error } = savedAccounts();
+    const { accounts, error } = allAccounts();
     const others = accounts.filter((a) => a.id !== me);
     const status = setting("accountStatus") || {};
     const inbox = setting("inbox") || [];
@@ -349,17 +431,78 @@
         )
       );
     } else {
-      for (const account of others) {
+      for (const account of accounts) {
+        const isCurrent = account.id === me;
         children.push(
-          row(
-            account.username,
-            (account.hasToken ? "sessão disponível" : "sem sessão salva") +
-              (status[account.id] ? " · " + status[account.id] : ""),
-            null
+          React.createElement(
+            RN.TouchableOpacity,
+            {
+              key: account.id,
+              onPress: () => {
+                if (isCurrent) return;
+                if (RN.Alert && RN.Alert.alert) {
+                  RN.Alert.alert(
+                    "Trocar de conta",
+                    "Entrar como " + account.username + "?",
+                    [
+                      { text: "Cancelar", style: "cancel" },
+                      { text: "Trocar", onPress: () => switchTo(account) },
+                    ]
+                  );
+                } else {
+                  switchTo(account);
+                }
+              },
+            },
+            row(
+              (isCurrent ? "● " : "") + account.username,
+              isCurrent
+                ? "conta atual"
+                : "toque pra trocar" +
+                    (account.savedHere ? " · salva aqui" : "") +
+                    (status[account.id] ? " · " + status[account.id] : ""),
+              account.savedHere && !isCurrent
+                ? React.createElement(
+                    RN.TouchableOpacity,
+                    {
+                      onPress: () => {
+                        storage.myAccounts = (setting("myAccounts") || []).filter(
+                          (a) => String(a.id) !== account.id
+                        );
+                        refresh();
+                      },
+                      style: { padding: 8 },
+                    },
+                    React.createElement(RN.Text, { style: { color: "#f23f43", fontSize: 15 } }, "✕")
+                  )
+                : null
+            )
           )
         );
       }
     }
+    children.push(
+      React.createElement(
+        RN.TouchableOpacity,
+        {
+          onPress: () => {
+            saveCurrentAccount();
+            refresh();
+          },
+          style: { padding: 16 },
+        },
+        React.createElement(
+          RN.Text,
+          { style: { color: "#5865f2", fontSize: 15 } },
+          "Salvar conta atual aqui"
+        )
+      ),
+      React.createElement(
+        RN.Text,
+        { style: { color: "#b5bac1", fontSize: 12, paddingHorizontal: 16 } },
+        "Contas salvas aqui ficam guardadas só neste aparelho, pra trocar e acompanhar sem depender do trocar de conta do Discord. Não compartilhe seu aparelho desbloqueado."
+      )
+    );
 
     children.push(sectionTitle("ÚLTIMAS MENSAGENS"));
     if (!inbox.length) {
@@ -400,13 +543,68 @@
     return React.createElement(RN.ScrollView, { style: { flex: 1 } }, ...children);
   }
 
+  let unregisterCommand = null;
+  function registerContaCommand() {
+    if (!commands || !commands.registerCommand) return;
+    unregisterCommand = commands.registerCommand({
+      name: "conta",
+      displayName: "conta",
+      description: "Troca de conta: /conta nome (sem nome, lista as contas)",
+      displayDescription: "Troca de conta: /conta nome (sem nome, lista as contas)",
+      applicationId: "-1",
+      type: 1,
+      inputType: 1,
+      options: [
+        {
+          name: "nome",
+          displayName: "nome",
+          description: "Nome da conta pra trocar",
+          displayDescription: "Nome da conta pra trocar",
+          type: 3,
+          required: false,
+        },
+      ],
+      execute(args) {
+        const me = currentUserId();
+        const { accounts } = allAccounts();
+        const others = accounts.filter((a) => a.id !== me);
+        const query = String(
+          (args && args[0] && args[0].value) || ""
+        ).trim().toLowerCase();
+        if (!query) {
+          toast(
+            others.length
+              ? "Contas: " + others.map((a) => a.username).join(", ")
+              : "Nenhuma outra conta salva"
+          );
+          return;
+        }
+        const found =
+          others.find((a) => a.username.toLowerCase() === query) ||
+          others.find((a) => a.username.toLowerCase().includes(query));
+        if (!found) {
+          toast("Conta não encontrada: " + query);
+          return;
+        }
+        switchTo(found);
+      },
+    });
+  }
+
   return {
     onLoad() {
+      try {
+        registerContaCommand();
+      } catch (e) {}
       setTimeout(() => checkAll(false), 3000);
       restartTimer();
-      toast("Multi-account Inbox v0.1.0 ativado");
+      toast("Multi-account Inbox v0.2.0 ativado");
     },
     onUnload() {
+      if (unregisterCommand) {
+        try { unregisterCommand(); } catch (e) {}
+        unregisterCommand = null;
+      }
       if (timer) clearInterval(timer);
       timer = null;
     },
