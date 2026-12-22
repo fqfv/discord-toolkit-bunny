@@ -5,7 +5,7 @@
   // extensão Discord Toolkit. Traduz o que você envia (PT -> EN por padrão)
   // usando o mesmo endpoint do Google Translate da extensão.
   const { metro, patcher, plugin, ui, commands, logger } = vendetta;
-  const storage = plugin.storage;
+  const storage = (plugin && plugin.storage) || {};
 
   const DEFAULTS = {
     enabled: true,
@@ -15,8 +15,20 @@
     removeFinalPeriod: true,
     expandSlang: true,
   };
-  for (const key of Object.keys(DEFAULTS)) {
-    if (storage[key] === undefined) storage[key] = DEFAULTS[key];
+  try {
+    for (const key of Object.keys(DEFAULTS)) {
+      if (storage[key] === undefined) storage[key] = DEFAULTS[key];
+    }
+  } catch (e) {
+    // Se o storage do cliente recusar, usa os padrões em memória.
+    for (const key of Object.keys(DEFAULTS)) {
+      if (storage[key] === undefined) {
+        try { storage[key] = DEFAULTS[key]; } catch (e2) {}
+      }
+    }
+  }
+  function setting(key) {
+    return storage[key] === undefined ? DEFAULTS[key] : storage[key];
   }
 
   const GOOGLE_TRANSLATE_URL = "https://clients5.google.com/translate_a/t";
@@ -141,8 +153,8 @@
 
   function casualStyle(text) {
     let out = text.trim();
-    if (storage.casualLowercase) out = out.toLowerCase();
-    if (storage.removeFinalPeriod && out.endsWith(".") && !out.endsWith("..")) {
+    if (setting("casualLowercase")) out = out.toLowerCase();
+    if (setting("removeFinalPeriod") && out.endsWith(".") && !out.endsWith("..")) {
       out = out.slice(0, -1);
     }
     return out;
@@ -151,8 +163,8 @@
   async function translateOutgoing(content) {
     const guarded = protect(content);
     let query = guarded.text;
-    if (storage.expandSlang) query = expandSlang(query);
-    const translated = await translateText(query, storage.targetLanguage, storage.sourceLanguage);
+    if (setting("expandSlang")) query = expandSlang(query);
+    const translated = await translateText(query, setting("targetLanguage"), setting("sourceLanguage"));
     return casualStyle(guarded.restore(translated));
   }
 
@@ -172,7 +184,7 @@
     return async (args, orig) => {
       try {
         const message = args[messageIndex];
-        if (!storage.enabled || !message || typeof message.content !== "string") {
+        if (!setting("enabled") || !message || typeof message.content !== "string") {
           return orig(...args);
         }
         // Começar com // manda a mensagem original, sem traduzir.
@@ -222,7 +234,7 @@
 
     const toggle = (key) =>
       React.createElement(RN.Switch, {
-        value: !!storage[key],
+        value: !!setting(key),
         onValueChange: (value) => {
           storage[key] = value;
           refresh();
@@ -240,7 +252,7 @@
         "Idioma de destino",
         "Código do idioma: en, es, pt, ja...",
         React.createElement(RN.TextInput, {
-          value: String(storage.targetLanguage || "en"),
+          value: String(setting("targetLanguage") || "en"),
           autoCapitalize: "none",
           autoCorrect: false,
           maxLength: 8,
@@ -269,19 +281,38 @@
 
   return {
     onLoad() {
-      const MessageActions =
-        metro.findByProps("sendMessage", "editMessage") ||
-        metro.findByProps("sendMessage", "receiveMessage");
-      if (!MessageActions) {
-        toast("DiscordTranslate: não achei o módulo de mensagens");
-        return;
+      // Cada etapa isolada: se uma falhar, o plugin continua ativado e
+      // mostra o erro num toast, em vez de desligar sozinho.
+      let MessageActions = null;
+      try {
+        MessageActions =
+          metro.findByProps("sendMessage", "editMessage") ||
+          metro.findByProps("sendMessage", "receiveMessage") ||
+          metro.findByProps("sendMessage");
+      } catch (e) {
+        toast("DiscordTranslate erro (buscar mensagens): " + (e && e.message ? e.message : e));
       }
-      unpatches.push(patcher.instead(MessageActions, "sendMessage", makeSendPatch(1)));
-      if (typeof MessageActions.editMessage === "function") {
-        unpatches.push(patcher.instead(MessageActions, "editMessage", makeSendPatch(2)));
+      if (!MessageActions || typeof MessageActions.sendMessage !== "function") {
+        toast("DiscordTranslate: não achei o módulo de mensagens");
+      } else {
+        try {
+          unpatches.push(patcher.instead(MessageActions, "sendMessage", makeSendPatch(1)));
+        } catch (e) {
+          toast("DiscordTranslate erro (sendMessage): " + (e && e.message ? e.message : e));
+        }
+        try {
+          if (typeof MessageActions.editMessage === "function") {
+            unpatches.push(patcher.instead(MessageActions, "editMessage", makeSendPatch(2)));
+          }
+        } catch (e) {
+          toast("DiscordTranslate erro (editMessage): " + (e && e.message ? e.message : e));
+        }
       }
 
       try {
+        if (!commands || typeof commands.registerCommand !== "function") {
+          throw new Error("commands.registerCommand indisponível");
+        }
         const unregister = commands.registerCommand({
           name: "traduzir",
           displayName: "traduzir",
@@ -307,10 +338,10 @@
           ],
           execute: async (args) => {
             const texto = (args.find((a) => a.name === "texto") || {}).value || "";
-            const idioma = (args.find((a) => a.name === "idioma") || {}).value || storage.targetLanguage;
+            const idioma = (args.find((a) => a.name === "idioma") || {}).value || setting("targetLanguage");
             const guarded = protect(String(texto));
             let query = guarded.text;
-            if (storage.expandSlang) query = expandSlang(query);
+            if (setting("expandSlang")) query = expandSlang(query);
             const translated = await translateText(query, idioma, "auto");
             return { content: casualStyle(guarded.restore(translated)) };
           },
@@ -318,7 +349,9 @@
         if (typeof unregister === "function") unpatches.push(unregister);
       } catch (e) {
         if (logger && logger.error) logger.error("DiscordTranslate: comando não registrou", e);
+        toast("DiscordTranslate: comando /traduzir indisponível (" + (e && e.message ? e.message : e) + ")");
       }
+      toast("DiscordTranslate ativado");
     },
     onUnload() {
       for (const unpatch of unpatches) {
