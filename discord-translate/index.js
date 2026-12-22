@@ -4,7 +4,7 @@
   // DiscordTranslate (Bunny/Vendetta) — port do plugin "translate" da
   // extensão Discord Toolkit. Traduz o que você envia (PT -> EN por padrão)
   // usando o mesmo endpoint do Google Translate da extensão.
-  const { metro, patcher, plugin, ui, commands, logger } = vendetta;
+  const { metro, patcher, plugin, ui, commands, logger, utils } = vendetta;
   const storage = (plugin && plugin.storage) || {};
 
   const DEFAULTS = {
@@ -16,6 +16,7 @@
     expandSlang: true,
     translateIncoming: true,
     incomingReplaceOnly: false,
+    incomingEphemeral: true,
     receivedTargetLanguage: "pt",
   };
   try {
@@ -284,9 +285,48 @@
     if (result.detected && result.detected.split("-")[0] === target.split("-")[0]) return null;
     const translated = guarded.restore(result.text);
     if (!translated || translated.trim() === message.content.trim()) return null;
-    return setting("incomingReplaceOnly")
-      ? translated
-      : message.content + "\n\u{1F310} " + translated;
+    return {
+      translated,
+      newContent: setting("incomingReplaceOnly")
+        ? translated
+        : message.content + "\n\u{1F310} " + translated,
+    };
+  }
+
+  // Mostra a tradução como mensagem efêmera do Clyde ("Só você pode ver
+  // isso • Dismiss message"), igual na referência do Lucas.
+  function showEphemeral(channelId, text) {
+    try {
+      const bot = metro.findByProps("sendBotMessage");
+      if (bot && typeof bot.sendBotMessage === "function" && channelId) {
+        bot.sendBotMessage(channelId, text);
+        return true;
+      }
+    } catch (e) {}
+    try {
+      if (ui.alerts && ui.alerts.showConfirmationAlert) {
+        ui.alerts.showConfirmationAlert({
+          title: "Tradução",
+          content: text,
+          confirmText: "Fechar",
+        });
+        return true;
+      }
+    } catch (e) {}
+    toast(text);
+    return false;
+  }
+
+  // Tradução sob demanda (botão no menu): outro idioma -> PT; PT -> EN.
+  async function translateForDisplay(message) {
+    const original = String(message.content || "").split("\n\u{1F310} ")[0];
+    const guarded = protect(original);
+    const target = setting("receivedTargetLanguage") || "pt";
+    let result = await translateWithDetect(guarded.text, target);
+    if (result.detected && result.detected.split("-")[0] === target.split("-")[0]) {
+      result = await translateWithDetect(guarded.text, setting("targetLanguage") || "en");
+    }
+    return guarded.restore(result.text);
   }
 
   function dispatchTranslated(message, newContent) {
@@ -299,10 +339,14 @@
     return true;
   }
 
-  async function handleIncoming(message) {
+  async function handleIncoming(message, ephemeral) {
     try {
-      const newContent = await translateIncomingMessage(message);
-      if (newContent) dispatchTranslated(message, newContent);
+      const result = await translateIncomingMessage(message);
+      if (!result) return;
+      if (ephemeral && setting("incomingEphemeral") && !setting("incomingReplaceOnly")) {
+        if (showEphemeral(message.channel_id, "\u{1F310} " + result.translated)) return;
+      }
+      dispatchTranslated(message, result.newContent);
     } catch (e) {
       if (logger && logger.error) logger.error("DiscordTranslate incoming falhou", e);
     }
@@ -316,7 +360,7 @@
       workers.push(
         (async () => {
           while (queue.length) {
-            await handleIncoming(queue.shift());
+            await handleIncoming(queue.shift(), false);
           }
         })()
       );
@@ -328,7 +372,7 @@
     const dispatcher = getFluxDispatcher();
     if (dispatcher && dispatcher.subscribe && dispatcher.unsubscribe) {
       const onCreate = (event) => {
-        if (event && event.message) handleIncoming(event.message);
+        if (event && event.message) handleIncoming(event.message, true);
       };
       const onLoadMessages = (event) => {
         if (event && event.messages) handleIncomingBatch(event.messages);
@@ -344,11 +388,11 @@
     // Sem FluxDispatcher: traduz antes da mensagem entrar na tela.
     if (MessageActions && typeof MessageActions.receiveMessage === "function") {
       unpatches.push(
-        patcher.instead(MessageActions, "receiveMessage", async (args, orig) => {
+        patcher.instead("receiveMessage", MessageActions, async (args, orig) => {
           try {
             const message = args[1];
-            const newContent = await translateIncomingMessage(message);
-            if (newContent && message) message.content = newContent;
+            const result = await translateIncomingMessage(message);
+            if (result && message) message.content = result.newContent;
           } catch (e) {}
           return orig(...args);
         })
@@ -356,6 +400,83 @@
       return true;
     }
     return false;
+  }
+
+
+  function setupContextMenu() {
+    const LazyActionSheet = metro.findByProps("openLazy", "hideActionSheet");
+    const sheetModule = metro.findByProps("ActionSheetRow");
+    const ActionSheetRow = sheetModule && sheetModule.ActionSheetRow;
+    if (!LazyActionSheet || !ActionSheetRow) return false;
+    const React = metro.common.React;
+    let icon = null;
+    try {
+      const names = ["ic_locale_24px", "LanguageIcon", "GlobeEarthIcon", "ic_globe_24px"];
+      for (const name of names) {
+        icon = ui.assets && ui.assets.getAssetIDByName && ui.assets.getAssetIDByName(name);
+        if (icon) break;
+      }
+    } catch (e) {}
+
+    unpatches.push(
+      patcher.before("openLazy", LazyActionSheet, (args) => {
+        const component = args[0];
+        const key = args[1];
+        const msg = args[2];
+        if (key !== "MessageLongPressActionSheet") return;
+        const message = msg && msg.message;
+        if (!message || typeof message.content !== "string") return;
+        if (!shouldTranslate(message.content.split("\n\u{1F310} ")[0])) return;
+        if (!component || typeof component.then !== "function") return;
+
+        component.then((instance) => {
+          const unpatch = patcher.after("default", instance, (a, res) => {
+            try {
+              React.useEffect(() => () => unpatch(), []);
+            } catch (e) {}
+            try {
+              const findInReactTree = utils && utils.findInReactTree;
+              if (!findInReactTree) return;
+              const buttons = findInReactTree(
+                res,
+                (x) =>
+                  Array.isArray(x) &&
+                  x.some((c) => c && c.type && c.type.name === "ActionSheetRow")
+              );
+              if (!buttons) return;
+              const already = buttons.some(
+                (c) => c && c.props && c.props.label === "Traduzir mensagem"
+              );
+              if (already) return;
+              buttons.unshift(
+                React.createElement(ActionSheetRow, {
+                  label: "Traduzir mensagem",
+                  icon:
+                    icon && ActionSheetRow.Icon
+                      ? React.createElement(ActionSheetRow.Icon, { source: icon })
+                      : undefined,
+                  onPress: async () => {
+                    try { LazyActionSheet.hideActionSheet(); } catch (e) {}
+                    toast("Traduzindo...");
+                    try {
+                      const translated = await translateForDisplay(message);
+                      const channelId =
+                        message.channel_id || (msg.channel && msg.channel.id);
+                      showEphemeral(channelId, "\u{1F310} " + translated);
+                    } catch (e) {
+                      toast("Falha ao traduzir a mensagem");
+                    }
+                  },
+                })
+              );
+            } catch (e) {
+              if (logger && logger.error) logger.error("DiscordTranslate menu falhou", e);
+            }
+          });
+        });
+      })
+    );
+    return true;
   }
 
 
@@ -406,6 +527,7 @@
       row("Expandir gírias", "vc, tbm, pra, tô etc. viram a palavra inteira antes de traduzir.", toggle("expandSlang")),
       row("Traduzir recebidas", "Mensagens dos outros em outro idioma ganham a tradução em português embaixo.", toggle("translateIncoming")),
       row("Recebidas: só tradução", "Substitui a mensagem recebida pela tradução, sem mostrar o original.", toggle("incomingReplaceOnly")),
+      row("Recebidas: só pra você", "Tradução nova aparece como mensagem efêmera (só você pode ver, dá pra dispensar).", toggle("incomingEphemeral")),
       row(
         "Idioma de destino",
         "Código do idioma: en, es, pt, ja...",
@@ -454,13 +576,13 @@
         toast("DiscordTranslate: não achei o módulo de mensagens");
       } else {
         try {
-          unpatches.push(patcher.instead(MessageActions, "sendMessage", makeSendPatch(1)));
+          unpatches.push(patcher.instead("sendMessage", MessageActions, makeSendPatch(1)));
         } catch (e) {
           toast("DiscordTranslate erro (sendMessage): " + (e && e.message ? e.message : e));
         }
         try {
           if (typeof MessageActions.editMessage === "function") {
-            unpatches.push(patcher.instead(MessageActions, "editMessage", makeSendPatch(2)));
+            unpatches.push(patcher.instead("editMessage", MessageActions, makeSendPatch(2)));
           }
         } catch (e) {
           toast("DiscordTranslate erro (editMessage): " + (e && e.message ? e.message : e));
@@ -473,6 +595,14 @@
         }
       } catch (e) {
         toast("DiscordTranslate erro (recebidas): " + (e && e.message ? e.message : e));
+      }
+
+      try {
+        if (!setupContextMenu()) {
+          toast("DiscordTranslate: botão Traduzir indisponível neste cliente");
+        }
+      } catch (e) {
+        toast("DiscordTranslate erro (botão): " + (e && e.message ? e.message : e));
       }
 
       try {
