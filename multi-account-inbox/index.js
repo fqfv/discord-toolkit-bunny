@@ -127,19 +127,35 @@
     return { accounts: [...byId.values()], error };
   }
 
-  function switchTo(account) {
+  async function switchTo(account) {
     if (!account.hasToken) {
       toast("Sem sessão salva pra " + account.username + " — entre nela pelo Discord primeiro");
       return false;
     }
+    // Confere a sessão antes de sair da conta atual: se tiver expirado,
+    // avisa sem te deixar na tela de login.
     try {
-      const auth = metro.findByProps("switchAccountToken");
+      const me = await apiGet(account.token, "/users/@me");
+      if (!me || String(me.id) !== account.id) {
+        toast("Sessão de " + account.username + " não confere — loga nela uma vez pra salvar de novo");
+        return false;
+      }
+    } catch (e) {
+      toast(
+        "Sessão de " + account.username + " expirada — loga nela uma vez que eu salvo de novo"
+      );
+      return false;
+    }
+    try {
+      const auth =
+        metro.findByProps("login", "logout", "switchAccountToken") ||
+        metro.findByProps("switchAccountToken");
       if (!auth || typeof auth.switchAccountToken !== "function") {
         toast("Trocar de conta não disponível nesta versão do Discord");
         return false;
       }
       toast("Trocando pra " + account.username + "…");
-      auth.switchAccountToken(account.token);
+      await auth.switchAccountToken(account.token);
       return true;
     } catch (e) {
       toast("Erro ao trocar: " + (e && e.message ? e.message : e));
@@ -628,7 +644,7 @@
       } catch (e) {}
       setTimeout(() => checkAll(false), 3000);
       restartTimer();
-      toast("Multi-account Inbox v0.2.1 ativado");
+      toast("Multi-account Inbox v0.2.2 ativado");
     },
     onUnload() {
       try {
