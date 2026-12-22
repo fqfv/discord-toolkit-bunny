@@ -1,0 +1,1 @@
+{"name": "Multi-account Inbox", "description": "Acompanha DMs e menções das outras contas salvas e avisa sem trocar de conta. Port do Discord Toolkit.", "authors": [{"name": "Lucas"}, {"name": "furshe"}], "main": "index.js", "hash": "ddb6fa87885b062e6d8627e2d2e4d23f58ddf67e95883973cd6acd1e6c6e15c3", "vendetta": {"icon": "ic_inbox_24px"}}
