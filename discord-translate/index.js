@@ -8,13 +8,13 @@
   const storage = (plugin && plugin.storage) || {};
 
   const DEFAULTS = {
-    enabled: true,
+    enabled: false,
     sourceLanguage: "auto",
     targetLanguage: "en",
     casualLowercase: true,
     removeFinalPeriod: true,
     expandSlang: true,
-    translateIncoming: true,
+    translateIncoming: false,
     incomingReplaceOnly: false,
     incomingEphemeral: true,
     smartGlossary: true,
@@ -32,6 +32,16 @@
       }
     }
   }
+  // Lucas pediu só o botão: nada de traduzir sozinho, nem o que ele
+  // manda nem o que ele recebe. Desliga os dois uma vez na atualização;
+  // dá pra religar nas configurações se ele quiser.
+  try {
+    if (!storage.buttonOnlyV1) {
+      storage.enabled = false;
+      storage.translateIncoming = false;
+      storage.buttonOnlyV1 = true;
+    }
+  } catch (e) {}
   function setting(key) {
     return storage[key] === undefined ? DEFAULTS[key] : storage[key];
   }
@@ -840,7 +850,7 @@
         if (logger && logger.error) logger.error("DiscordTranslate: comando não registrou", e);
         toast("DiscordTranslate: comando /traduzir indisponível (" + (e && e.message ? e.message : e) + ")");
       }
-      toast("DiscordTranslate v0.4.0 ativado");
+      toast("DiscordTranslate v0.4.1 ativado — só o botão");
     },
     onUnload() {
       for (const unpatch of unpatches) {
