@@ -289,6 +289,18 @@
 
   return {
     onLoad() {
+      // Se uma cópia antiga ainda estiver ativa (reinstalou sem remover),
+      // desliga os patches dela antes, pra não somar ícone.
+      try {
+        const previous = globalThis.__platformIndicatorsUnpatches;
+        if (Array.isArray(previous)) {
+          for (const unpatch of previous) {
+            try {
+              unpatch();
+            } catch (e) {}
+          }
+        }
+      } catch (e) {}
       const parts = [
         ["nome", patchDisplayName],
         ["lista", patchUserRows],
@@ -304,10 +316,13 @@
           if (logger && logger.error) logger.error("PlatformIndicators", name, e);
         }
       }
+      try {
+        globalThis.__platformIndicatorsUnpatches = unpatches;
+      } catch (e) {}
       toast(
         failed.length
-          ? "PlatformIndicators v0.4.0 ativado (sem: " + failed.join(", ") + ")"
-          : "PlatformIndicators v0.4.0 ativado"
+          ? "PlatformIndicators v0.4.1 ativado (sem: " + failed.join(", ") + ")"
+          : "PlatformIndicators v0.4.1 ativado"
       );
     },
     onUnload() {
