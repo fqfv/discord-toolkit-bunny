@@ -37,7 +37,13 @@
     invisible: "invisível",
   };
 
-  const DEFAULTS = { enabled: true };
+  const DEFAULTS = {
+    enabled: true,
+    profileUsername: true,
+    userList: true,
+    avatarIcons: true,
+    removeDefaultMobile: true,
+  };
   try {
     for (const key of Object.keys(DEFAULTS)) {
       if (storage[key] === undefined) storage[key] = DEFAULTS[key];
@@ -249,6 +255,174 @@
     );
   }
 
+  function inlineIconsElement(userId) {
+    const React = metro.common.React;
+    const RN = metro.common.ReactNative;
+    const platforms = platformsOf(userId);
+    if (!platforms.length) return null;
+    return React.createElement(
+      RN.View,
+      {
+        key: "platform-indicators-inline",
+        style: { flexDirection: "row", alignItems: "center", marginLeft: 4 },
+      },
+      ...platforms.map((p) => {
+        const assetId =
+          ui.assets && ui.assets.getAssetIDByName
+            ? ui.assets.getAssetIDByName(ASSET_NAMES[p.platform])
+            : null;
+        const color =
+          STATUS_COLORS[
+            Object.keys(STATUS_LABELS).find((k) => STATUS_LABELS[k] === p.status)
+          ] || "#23a55a";
+        return assetId
+          ? React.createElement(RN.Image, {
+              key: p.platform,
+              source: assetId,
+              style: { width: 16, height: 16, tintColor: color },
+            })
+          : React.createElement(
+              RN.Text,
+              { key: p.platform, style: { fontSize: 13 } },
+              p.icon
+            );
+      })
+    );
+  }
+
+  function findInTree(node, predicate, depth) {
+    if (!node || typeof node !== "object" || (depth || 0) > 12) return null;
+    try {
+      if (predicate(node)) return node;
+    } catch (e) {}
+    const children =
+      node.props && node.props.children !== undefined
+        ? node.props.children
+        : node.children;
+    if (Array.isArray(children)) {
+      for (const child of children) {
+        const found = findInTree(child, predicate, (depth || 0) + 1);
+        if (found) return found;
+      }
+    } else if (children && typeof children === "object") {
+      return findInTree(children, predicate, (depth || 0) + 1);
+    }
+    return null;
+  }
+
+  // Igual ao PlatformIndicators original: ícones do lado do nome no perfil.
+  function patchDisplayName() {
+    try {
+      const DisplayName = metro.findByProps && metro.findByProps("DisplayName");
+      if (!DisplayName || !patcher.after) return false;
+      const unpatch = patcher.after("DisplayName", DisplayName, (args, res) => {
+        try {
+          if (!setting("enabled") || !setting("profileUsername") || !res) return res;
+          const user = args && args[0] && args[0].user;
+          if (!user || !user.id) return res;
+          if (findInTree(res, (m) => m.key === "platform-indicators-inline")) return res;
+          const icons = inlineIconsElement(user.id);
+          if (!icons) return res;
+          const row = findInTree(
+            res,
+            (m) => m.props && m.props.style && m.props.style.flexDirection === "row"
+          );
+          if (row && Array.isArray(row.props.children)) {
+            row.props.children.push(icons);
+          }
+          return res;
+        } catch (e) {
+          return res;
+        }
+      });
+      if (unpatch) unpatches.push(unpatch);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Ícones na lista de membros / DMs.
+  function patchUserRows() {
+    let patched = false;
+    const rowPatch = (args, res) => {
+      try {
+        if (!setting("enabled") || !setting("userList") || !res) return res;
+        const user = args && args[0] && args[0].user;
+        if (!user || !user.id) return res;
+        const icons = inlineIconsElement(user.id);
+        if (!icons) return res;
+        if (findInTree(res, (m) => m.key === "platform-indicators-inline")) return res;
+        const React = metro.common.React;
+        const RN = metro.common.ReactNative;
+        if (res.props && res.props.label !== undefined) {
+          res.props.label = React.createElement(
+            RN.View,
+            {
+              key: "platform-indicators-row",
+              style: { flexDirection: "row", alignItems: "center" },
+            },
+            res.props.label,
+            icons
+          );
+        } else {
+          const row = findInTree(
+            res,
+            (m) => m.props && m.props.style && m.props.style.flexDirection === "row"
+          );
+          if (row && Array.isArray(row.props.children)) {
+            row.props.children.splice(2, 0, icons);
+          }
+        }
+        return res;
+      } catch (e) {
+        return res;
+      }
+    };
+    try {
+      const rows =
+        metro.findByTypeNameAll && metro.findByTypeNameAll("UserRow");
+      if (Array.isArray(rows)) {
+        for (const UserRow of rows) {
+          const unpatch = patcher.after("type", UserRow, rowPatch);
+          if (unpatch) {
+            unpatches.push(unpatch);
+            patched = true;
+          }
+        }
+      }
+    } catch (e) {}
+    try {
+      const Rows = metro.findByProps && metro.findByProps("GuildMemberRow");
+      if (Rows && Rows.GuildMemberRow) {
+        const unpatch = patcher.after("type", Rows.GuildMemberRow, rowPatch);
+        if (unpatch) {
+          unpatches.push(unpatch);
+          patched = true;
+        }
+      }
+    } catch (e) {}
+    return patched;
+  }
+
+  // Esconde o celularzinho padrão do indicador de presença.
+  function patchStatus() {
+    try {
+      const Status = metro.findByName && metro.findByName("Status", false);
+      if (!Status || !patcher.before) return false;
+      const unpatch = patcher.before("default", Status, (args) => {
+        try {
+          if (!setting("enabled") || !setting("removeDefaultMobile")) return;
+          if (args && args[0]) args[0].isMobileOnline = false;
+        } catch (e) {}
+      });
+      if (unpatch) unpatches.push(unpatch);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function patchAvatar() {
     try {
       if (!patcher || !patcher.after) return false;
@@ -272,7 +446,7 @@
         if (!target) continue;
         const unpatch = patcher.after("default", target, (args, res) => {
           try {
-            if (!setting("enabled") || !res) return res;
+            if (!setting("enabled") || !setting("avatarIcons") || !res) return res;
             const props = (args && args[0]) || {};
             const userId =
               (props.user && props.user.id) || props.userId || props.id;
@@ -348,6 +522,50 @@
         })
       ),
       row(
+        "Ícones do lado do nome no perfil",
+        "Igual ao PlatformIndicators original.",
+        React.createElement(RN.Switch, {
+          value: !!setting("profileUsername"),
+          onValueChange: (value) => {
+            storage.profileUsername = value;
+            refresh();
+          },
+        })
+      ),
+      row(
+        "Ícones na lista de membros e DMs",
+        null,
+        React.createElement(RN.Switch, {
+          value: !!setting("userList"),
+          onValueChange: (value) => {
+            storage.userList = value;
+            refresh();
+          },
+        })
+      ),
+      row(
+        "Símbolo no cantinho do avatar",
+        "No lugar da bolinha de presença.",
+        React.createElement(RN.Switch, {
+          value: !!setting("avatarIcons"),
+          onValueChange: (value) => {
+            storage.avatarIcons = value;
+            refresh();
+          },
+        })
+      ),
+      row(
+        "Esconder o celularzinho padrão",
+        "O indicador normal de celular some, porque o ícone já mostra.",
+        React.createElement(RN.Switch, {
+          value: !!setting("removeDefaultMobile"),
+          onValueChange: (value) => {
+            storage.removeDefaultMobile = value;
+            refresh();
+          },
+        })
+      ),
+      row(
         "Usuários acompanhados",
         clientStatusByUser.size + " com plataforma conhecida nesta sessão.",
         null
@@ -360,9 +578,12 @@
       subscribeAll();
       const ok = patchProfileSheet();
       patchAvatar();
+      patchDisplayName();
+      patchUserRows();
+      patchStatus();
       toast(
         ok
-          ? "PlatformIndicators v0.2.0 ativado"
+          ? "PlatformIndicators v0.3.0 ativado"
           : "PlatformIndicators: não consegui preparar o perfil"
       );
     },
