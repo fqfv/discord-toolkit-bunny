@@ -1,57 +1,19 @@
 (() => {
   "use strict";
 
-  // PlatformIndicators (Kettu/Vendetta) — port do plugin
-  // "platformindicators" da extensão Discord Toolkit. Mostra as
-  // plataformas reais da pessoa (desktop, celular, web, console, VR)
-  // no perfil dela, a partir do status que o Discord anuncia.
+  // PlatformIndicators (Kettu/Vendetta) — mesma coisa que o plugin do
+  // martinz64 (ícones de plataforma do lado do nome, na lista de membros
+  // e DMs, no topo da DM e no perfil), refeito pra ligar no Kettu.
   const { metro, patcher, plugin, ui, logger } = vendetta;
   const storage = (plugin && plugin.storage) || {};
-
-  const PLATFORMS = {
-    desktop: { icon: "🖥️", label: "Desktop" },
-    mobile: { icon: "📱", label: "Celular" },
-    web: { icon: "🌐", label: "Web" },
-    embedded: { icon: "🎮", label: "Console" },
-    vr: { icon: "🥽", label: "VR" },
-  };
-  const STATUS_COLORS = {
-    online: "#23a55a",
-    idle: "#f0b232",
-    dnd: "#f23f43",
-    offline: "#80848e",
-    invisible: "#80848e",
-  };
-  const ASSET_NAMES = {
-    desktop: "ic_monitor_24px",
-    mobile: "ic_mobile_device",
-    web: "ic_globe_24px",
-    embedded: "ic_game_controller_24px",
-    vr: "ic_vr_headset_24px",
-  };
-  const ICON_PATHS = {
-    desktop:
-      "M4 2.5c-1.103 0-2 .897-2 2v11c0 1.104.897 2 2 2h7v2H7v2h10v-2h-4v-2h7c1.103 0 2-.896 2-2v-11c0-1.103-.897-2-2-2H4Zm16 2v9H4v-9h16Z",
-    web: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2Zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93Zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39Z",
-    mobile:
-      "M15.5 1h-8A2.5 2.5 0 0 0 5 3.5v17A2.5 2.5 0 0 0 7.5 23h8a2.5 2.5 0 0 0 2.5-2.5v-17A2.5 2.5 0 0 0 15.5 1zm-4 21c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4.5-4H7V4h9v14z",
-    embedded:
-      "M5.79335761,5 L18.2066424,5 C19.7805584,5 21.0868816,6.21634264 21.1990185,7.78625885 L21.8575059,17.0050826 C21.9307825,18.0309548 21.1585512,18.9219909 20.132679,18.9952675 C20.088523,18.9984215 20.0442685,19 20,19 C18.8245863,19 17.8000084,18.2000338 17.5149287,17.059715 L17,15 L7,15 L6.48507125,17.059715 C6.19999155,18.2000338 5.1754137,19 4,19 C2.97151413,19 2.13776159,18.1662475 2.13776159,17.1377616 C2.13776159,17.0934931 2.1393401,17.0492386 2.1424941,17.0050826 L2.80098151,7.78625885 C2.91311838,6.21634264 4.21944161,5 5.79335761,5 Z M14.5,10 C15.3284271,10 16,9.32842712 16,8.5 C16,7.67157288 15.3284271,7 14.5,7 C13.6715729,7 13,7.67157288 13,8.5 C13,9.32842712 13.6715729,10 14.5,10 Z M18.5,13 C19.3284271,13 20,12.3284271 20,11.5 C20,10.6715729 19.3284271,10 18.5,10 C17.6715729,10 17,10.6715729 17,11.5 C17,12.3284271 17.6715729,13 18.5,13 Z M6,9 L4,9 L4,11 L6,11 L6,13 L8,13 L8,11 L10,11 L10,9 L8,9 L8,7 L6,7 L6,9 Z",
-    vr: "M15.55 5a5.5 5.5 0 0 1 5.15 3.67h.3a2 2 0 0 1 2 2v3.18a2 2 0 0 1-2 1.99h-.2A4.54 4.54 0 0 1 16.55 19a4.45 4.45 0 0 1-3.6-1.83 1.2 1.2 0 0 0-1.9 0 4.44 4.44 0 0 1-3.9 1.82 4.54 4.54 0 0 1-3.94-3.15H3a2 2 0 0 1-2-2v-3.18c0-1.1.9-1.99 2-1.99h.3A5.5 5.5 0 0 1 8.46 5h7.09Zm-7.1 2C6.6 7 5.06 8.5 4.97 10.41l-.02.66v3.18c0 1.43 1.05 2.66 2.34 2.74.85.06 1.63-.32 2.14-1.01a3.2 3.2 0 0 1 2.57-1.3c1 0 1.97.48 2.57 1.3.5.69 1.3 1.08 2.14 1.01 1.3-.08 2.34-1.31 2.34-2.74l-.02-3.84a3.54 3.54 0 0 0-3.49-3.43H8.45Z",
-  };
-  const STATUS_LABELS = {
-    online: "online",
-    idle: "ausente",
-    dnd: "não perturbe",
-    offline: "offline",
-    invisible: "invisível",
-  };
+  const React = metro.common.React;
+  const RN = metro.common.ReactNative;
+  const FluxDispatcher = metro.common.FluxDispatcher;
 
   const DEFAULTS = {
-    enabled: true,
-    profileUsername: true,
+    dmTopBar: true,
     userList: true,
-    avatarIcons: true,
+    profileUsername: true,
     removeDefaultMobile: true,
   };
   try {
@@ -69,250 +31,89 @@
     } catch (e) {}
   }
 
-  // Plataformas por usuário, aprendidas dos eventos de presença.
-  const clientStatusByUser = new Map();
-
-  function rememberPresence(presence) {
-    try {
-      if (!presence) return;
-      const userId =
-        (presence.user && presence.user.id) || presence.userId || presence.id;
-      const clientStatus = presence.clientStatus || presence.client_status;
-      if (!userId || !clientStatus || typeof clientStatus !== "object") return;
-      clientStatusByUser.set(String(userId), { ...clientStatus });
-    } catch (e) {}
-  }
-
-  function rememberMany(presences) {
-    if (Array.isArray(presences)) presences.forEach(rememberPresence);
-  }
-
-  const handlers = {
-    PRESENCE_UPDATE(action) {
-      rememberPresence(action && (action.presence || action));
-      rememberMany(action && action.presences);
-    },
-    PRESENCE_UPDATES(action) {
-      rememberMany(action && action.presences);
-      rememberMany(action && action.updates);
-    },
-    PRESENCES_REPLACE(action) {
-      rememberMany(action && action.presences);
-    },
-    CONNECTION_OPEN(action) {
-      rememberMany(action && action.presences);
-      const guilds = (action && action.guilds) || [];
-      for (const guild of guilds) rememberMany(guild && guild.presences);
-    },
-    GUILD_CREATE(action) {
-      rememberMany(action && action.guild && action.guild.presences);
-    },
+  const COLORS = {
+    online: "#23a55a",
+    idle: "#f0b232",
+    dnd: "#f23f43",
+    offline: "#80848e",
   };
 
-  function platformsOf(userId) {
-    let clientStatus = clientStatusByUser.get(String(userId));
-    if (!clientStatus) {
+  // Mesmos ícones do plugin original.
+  const ICONS = {
+  "desktop": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAVFBMVEUAAACvv7+3u7+5u7+2ub+4u726vL65u765vL65vMG5u723ub23v7+3t7+6vL+4ur+6u765u764vL+4ur23t7+7vb+3ur25ur64ur+7u766ur6vr7/+1nXbAAAAHHRSTlMAEEB/UHDv/99fgIAgQJ+f7++fnyB/YN9vTz8QSaZf3QAAAI1JREFUeAHt1tUBwkAURNEXHZzg1n+d2Fc8u4OTOQXcyKqJ3ARh5C22qiQFYTC0khFIYyuYgDYthGagzQuhDLRFIYS7yBPuakLmSaF2CimkkEIKKfT8I5un0MdCT7v6LUFbFUIhaGsr2IAUWcl2B0K2t6pDVKttGR5P3BJvpxCnfdTMHVo9NaRQ1MpKRC5jHSw3VFQzIwAAAABJRU5ErkJggg==",
+  "web": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAQAAAD/5HvMAAADgklEQVR42u3a32vVdRzH8VdOv2NzGzM7bkp0E9F9RQSbOmK6groQpeugOzXJfnCW3YwgC4IyHCldrBmFELtQRxfK2MHp1sjVZRfBMSJFYu6cMUnOOZPz9Gb45uyc79fv5/tDvDiPv+DJh/fn8+HL56umpqbHFZsZ4hjjzJOnQJkyBfLMM87H7GWzHh16OcoVKgQpM8N79Cht7GaSVcJa5QK7lBZe5SpRzDCgpLGdH6gS3SRPKzm8xTJxFTmgJNDKtyRllFbFQxfTRLVCvSk6FR3b+J3onuRTlllvgUzk1YmVsyJJdPMN1bqkzmizM00cc1rDIP9SawpPrjhFPAf1AN1cotZJ940ezwKb1q33BLX2Kzx2sBwzZ7vWoYXvAVOkV2FxlqjuMMtBNqkBNpIDzI/h7ywnTsfIP5gquxUGV3EiB7zMPcxlPRwDOJITTgNmpx6GyZSDnqKAOa9g9LKKIzniA0yFbQrC+5B6UDf/Y44oCFdwdUPOGMfkgr8kyrg6Lmf0YUq0yw9DuLnBcTw5YwNFzB754RhmkYaUCH7BDMsPZzDDZFMM+gQzJj/8inlTYiS1oNcws/LD35jnJUtKPOgFzHX5YQmzdmCRTSXoGcyi/FDGtEqWlHhQG6YULsjTA4zg5iZf4CkAXrig25gtUowk+FwB2IpZDDfUz8pEWiUF4DnM9XDbfkiKl6QAvB5u248H38KMJBZ0FDMW7uo4qwbIJhQ0gcnKD3sxN3lCirNKgZfrf5hB+aGdEuYVNUQ2dtAuTIk2+WMG87V8MBIzaBQzrdDDVqBDPuIE0cUy5rCC0MMq5lAqQR9hKmRcPoNu0ZF0EN0sYs7JBAyc+UwNsUJYd7nGO2zUGr4CTL9MqMGu8KIaYB43C2yVJPq4h8kpDAaoYv6kS3U4jKvfaGELeUyVfoXDT4C5wAatg8cfuHqbS4A54/K8UgTMd/WnNjuckyqAKdCj8DhArdO0NFilQ8xxhyiq7JMbRqk1GXAEuDshV3hMUesvXkoo6CKe3NHJArUqfEln7KBrdCgaMnVJcIsPa6OcczKKjk6mqFfkFH20RAi6SIfiweMkjS0xwTBvEFaVE3hKAvspEleBfUoOvTGfOH+mJ40X6ctEkaNfaWEn56kQVoVz9CltZDhCjhJBSuR4l4weHdrZwzBjzJFniTJlbpNnljGyDNLW/BmlqelxdR++AoGbDB4jjAAAAABJRU5ErkJggg==",
+  "mobile": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAAAXVBMVEUAAAAwMDgwMDUwMDUuMDYwMDYvMTcvMTYvMTYwMDYwMDUvMTYwMjUvMTUvMjYvMTUuMDUuMDQvMDUtMTUwMDgvMDUwMDAtMDYuMDYwMDAtMDUvMDYuMDUtMDcpMTo5aAq8AAAAH3RSTlMAIGBvf1C//89fMN9g75+/j3+fP0C/IFBfMGDPb08fcZ9WCgAAAMNJREFUeAHt2YWNxQAMg2EX/fiVud1/zBuhSaRjfwv8UsQx5J9L0iw/VySIyUoaXa7wu93pcE/g9KDTFS4F+amF5Em3ZwK7FwPeMEsYcoNVxZAaViX5uTd6MuQJKwY5A01u9goFWph1fyKggAIKKKCAAgoooIACCiiggAIKKKCAAgoooIACn/l9d/t3gU/fcEqG9LDKGVLB6saQAZ97owZ2w5NuzwEOKd1G4FMLE5wG36Y/w29ZadRviBn2/Nw2HfjTPgD3/UVA1TCAGgAAAABJRU5ErkJggg==",
+  "embedded": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAAk1BMVEUAAAC3u7+4ur+5vL+5u765u7+6vL+2ub+3v7+6u7+5vL66v7+6vL65u761ur+4u765vL+3t7+6u765u7+9vb23t7+7vb+6u766ur+5ur6/v7+vv7+9vcW1tb+5u727u763ur25vL+6vL+3ub24ur+5u7+4vL+5ur66ur64ur25vL+6u764ur24u722uby5u76vr7/eehxsAAAAMXRSTlMAQJ/f/8+fUCC/3zDv7zC/UEDvfx8gf88w3xAQHzCAT2Bfb4Bvj5/PP6+vv59wUM8QEONx+AAAAWZJREFUeAHt1dWa6zAMBOA5PSqzs2Vmhvd/uWWcVFHqr5f+r+3JRqtJ8UhBEAT/Mv8lpWwuD02hKHcpFXBTuSJ3qtZwQ0HPUVULiCuJhzpiGuKlCZaTL3gnxEVPaLWdkAxYJznIdfGmy0k9MEkOivChLQSkbwS18KElZEBBLSMIX4QMuRxaEJ0vCBndCkJMbEZjIRO6MTWCqjWlRjO6MTeCpLoooDWuCFvSjcgK0pYzohsrM0hZzhXdWJtBynJyR4rGv19dzrp3EC3nhoJKZpCynNxalzqIlrPKU7WDlOXUym8H0XIOufy+htxZX9tHBU24/L5mXH5fSy6/r4jL/8sOidYJv2x7fu0k84SgIn/Qmb50dT2oB6YXk+tf4hElWuuPdeaIlCFx/fkLeM+Q1Ferw3RQZ9SmP8jQlR9H/NZ3tKmG08+sW/SMnrxzZ6Qy/TrfBWkdL+Lq0RUptaYHJyU+HwRB4O0FjTMnvIkvoBQAAAAASUVORK5CYII=",
+  "vr": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAMAAABiM0N1AAAANlBMVEVMaXHv7/Hv7/Hv7/Hv7/Hv7/Hv7/Hv7/Hv7/Hs7PTu7vHv7/Hv7/Hv7/Hv7/Hv7/Hv7/Hv7/EEUZf/AAAAEXRSTlMAzGV4UNr78OcJFDufKb6ri3Gd0SEAAAHQSURBVFjD7VbHdsQgDDRNiOby/z+bjY0N2LRk95C8xxwNHo0KkqZpYGBg4PMwbBa4ZYFiZqaPRVGxNSCoavPwJs0ujLbk2K0TtipKz1s3Zl3RE/PILGKmsqbLL8JcwZ5y9LJmi3E+k8Ib1UH8xcI95Utnaeb2TAnmbzLP01NsnilfBEcBCW9FVXWpwzvxrGYiE785ASC1p2DO3M5xlWty5ZREyrEmKlQK0Tedweu1npUdNPxDVBrlHe5bIHQQue1m/YVIEKjIGKmGG7ZbPKYpqnsMnsGqqxUQNSzpP8WdJoSaNUop7nwFInZF600ijT0F3kE06dXS6RNEXfh7ROI/EMG7RPAM2++I8D48wqefZe0cJy74Bo+HaixBJPbRLXX0k5ueDenWgtzVYojLz670edNL55y2wSgPQPOtFhPbirPlKYlDPOyBPwUtjD8auzr6GwYXDKRrA4RAucMFmR0PvuXjeZ3K+wIiT++MD8Wa32n8KSxc67ArSOYcOzln6rTmi5eKhWbMIbMGyV2gkZkjKE4ZVr6cM1Lp6qxslN6ZoDodeLoVi6igTbqlYmOJ0muIBrIku4oFK7Ix9I7atAQ2SWym1F5HEjB3NDAwMPAuvgCPRUw2yKsaYwAAAABJRU5ErkJggg=="
+};
+
+  function getUserStatuses(userId) {
+    try {
+      const UserStore = metro.findByStoreName("UserStore");
+      const me =
+        UserStore && UserStore.getCurrentUser && UserStore.getCurrentUser();
+      if (me && String(me.id) === String(userId)) {
+        const SessionsStore = metro.findByStoreName("SessionsStore");
+        const sessions =
+          SessionsStore &&
+          SessionsStore.getSessions &&
+          SessionsStore.getSessions();
+        if (sessions) {
+          const statuses = {};
+          for (const session of Object.values(sessions)) {
+            const client =
+              session && session.clientInfo && session.clientInfo.client;
+            if (client && client !== "unknown") statuses[client] = session.status;
+          }
+          return statuses;
+        }
+      }
+      const PresenceStore = metro.findByStoreName("PresenceStore");
+      const state =
+        PresenceStore && PresenceStore.getState && PresenceStore.getState();
+      if (state && state.clientStatuses) return state.clientStatuses[userId];
+    } catch (e) {}
+    return null;
+  }
+
+  function StatusIcons(props) {
+    const [, setCounter] = React.useState(0);
+    React.useEffect(() => {
+      const update = () => setCounter((c) => c + 1);
       try {
-        const UserStore = metro.findByStoreName("UserStore");
-        const me =
-          UserStore && UserStore.getCurrentUser && UserStore.getCurrentUser();
-        if (me && String(me.id) === String(userId)) {
-          const SessionsStore = metro.findByStoreName("SessionsStore");
-          const sessions =
-            SessionsStore &&
-            SessionsStore.getSessions &&
-            SessionsStore.getSessions();
-          if (sessions) {
-            clientStatus = {};
-            for (const session of Object.values(sessions)) {
-              const client =
-                session && session.clientInfo && session.clientInfo.client;
-              if (client && client !== "unknown") {
-                clientStatus[client] = session.status;
-              }
-            }
-          }
-        }
-        if (!clientStatus || !Object.keys(clientStatus).length) {
-          const PresenceStore = metro.findByStoreName("PresenceStore");
-          if (PresenceStore && typeof PresenceStore.getState === "function") {
-            const state = PresenceStore.getState() || {};
-            if (state.clientStatuses) clientStatus = state.clientStatuses[userId];
-          }
-        }
+        FluxDispatcher.subscribe("PRESENCE_UPDATES", update);
+        FluxDispatcher.subscribe("PRESENCE_UPDATE", update);
       } catch (e) {}
-    }
-    if (!clientStatus || typeof clientStatus !== "object") return [];
-    return Object.entries(clientStatus)
-      .filter(([platform, status]) => PLATFORMS[platform] && status && status !== "offline")
-      .map(([platform, status]) => ({
-        platform,
-        icon: PLATFORMS[platform].icon,
-        label: PLATFORMS[platform].label,
-        status: STATUS_LABELS[status] || status,
-      }));
-  }
-
-  function summary(userId) {
-    const platforms = platformsOf(userId);
-    if (!platforms.length) return null;
-    return platforms.map((p) => p.icon + " " + p.label).join(" · ");
-  }
-
-  let unpatches = [];
-
-  function patchProfileSheet() {
-    try {
-      const LazyActionSheet = metro.findByProps("openLazy");
-      if (!LazyActionSheet || !patcher || !patcher.before) return false;
-      const unpatch = patcher.before("openLazy", LazyActionSheet, (args) => {
+      return () => {
         try {
-          if (!setting("enabled")) return;
-          const [sheet, sheetArgs] = args;
-          if (sheet !== "UserProfileActionSheet" || !sheetArgs) return;
-          const user = sheetArgs.user;
-          if (!user || !user.id || !Array.isArray(sheetArgs.buttons)) return;
-          const text = summary(user.id);
-          if (!text) return;
-          if (sheetArgs.buttons.some((b) => b && b.__platformIndicators)) return;
-          sheetArgs.buttons.unshift({
-            __platformIndicators: true,
-            text: "Plataformas: " + text,
-            icon:
-              ui.assets && ui.assets.getAssetIDByName
-                ? ui.assets.getAssetIDByName("ic_devices_24px")
-                : undefined,
-            onPress: () => {
-              const detail = platformsOf(user.id)
-                .map((p) => p.icon + " " + p.label + " (" + p.status + ")")
-                .join(" · ");
-              toast(detail || "Sem plataforma ativa");
+          FluxDispatcher.unsubscribe("PRESENCE_UPDATES", update);
+          FluxDispatcher.unsubscribe("PRESENCE_UPDATE", update);
+        } catch (e) {}
+      };
+    }, []);
+    const statuses = getUserStatuses(props.userId) || {};
+    const size = props.size || 16;
+    return React.createElement(
+      RN.View,
+      { style: { flexDirection: "row", alignItems: "center" } },
+      ...Object.keys(statuses)
+        .filter((platform) => ICONS[platform] && statuses[platform] !== "offline")
+        .map((platform) =>
+          React.createElement(RN.Image, {
+            key: platform,
+            source: { uri: ICONS[platform], width: size, height: size },
+            style: {
+              width: size,
+              height: size,
+              tintColor: COLORS[statuses[platform]] || COLORS.online,
             },
-          });
-        } catch (e) {
-          if (logger && logger.error) logger.error("PlatformIndicators", e);
-        }
-      });
-      if (unpatch) unpatches.push(unpatch);
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function subscribeAll() {
-    try {
-      const FluxDispatcher = metro.common && metro.common.FluxDispatcher;
-      if (!FluxDispatcher || !FluxDispatcher.subscribe) return;
-      for (const [type, handler] of Object.entries(handlers)) {
-        FluxDispatcher.subscribe(type, handler);
-      }
-    } catch (e) {}
-  }
-
-  function unsubscribeAll() {
-    try {
-      const FluxDispatcher = metro.common && metro.common.FluxDispatcher;
-      if (!FluxDispatcher || !FluxDispatcher.unsubscribe) return;
-      for (const [type, handler] of Object.entries(handlers)) {
-        FluxDispatcher.unsubscribe(type, handler);
-      }
-    } catch (e) {}
-  }
-
-  let svgComponents = null;
-  function platformIcon(platform, color, size) {
-    const React = metro.common.React;
-    const RN = metro.common.ReactNative;
-    if (svgComponents === null) {
-      try {
-        const SvgModule = metro.findByName && metro.findByName("Svg", false);
-        svgComponents =
-          SvgModule && SvgModule.default && SvgModule.Path
-            ? { Svg: SvgModule.default, Path: SvgModule.Path }
-            : false;
-      } catch (e) {
-        svgComponents = false;
-      }
-    }
-    if (svgComponents && ICON_PATHS[platform]) {
-      return React.createElement(
-        svgComponents.Svg,
-        { key: platform, width: size, height: size, viewBox: "0 0 24 24" },
-        React.createElement(svgComponents.Path, {
-          d: ICON_PATHS[platform],
-          fill: color,
-        })
-      );
-    }
-    const assetId =
-      ui.assets && ui.assets.getAssetIDByName
-        ? ui.assets.getAssetIDByName(ASSET_NAMES[platform])
-        : null;
-    return assetId
-      ? React.createElement(RN.Image, {
-          key: platform,
-          source: assetId,
-          style: { width: size, height: size, tintColor: color },
-        })
-      : React.createElement(
-          RN.Text,
-          { key: platform, style: { fontSize: size - 3, color } },
-          PLATFORMS[platform].icon
-        );
-  }
-
-  function iconColor(p) {
-    return (
-      STATUS_COLORS[
-        Object.keys(STATUS_LABELS).find((k) => STATUS_LABELS[k] === p.status)
-      ] || "#23a55a"
-    );
-  }
-
-  function platformIconsElement(userId, size) {
-    const React = metro.common.React;
-    const RN = metro.common.ReactNative;
-    const platforms = platformsOf(userId);
-    if (!platforms.length) return null;
-    const iconSize = Math.max(12, Math.min(20, Math.round((size || 40) * 0.42)));
-    return React.createElement(
-      RN.View,
-      {
-        key: "platform-indicators",
-        style: {
-          position: "absolute",
-          right: -4,
-          bottom: -4,
-          flexDirection: "row",
-          backgroundColor: "#1e1f22",
-          borderRadius: 999,
-          paddingHorizontal: 2,
-          paddingVertical: 1,
-        },
-      },
-      ...platforms.map((p) => platformIcon(p.platform, iconColor(p), iconSize))
-    );
-  }
-
-  function inlineIconsElement(userId) {
-    const React = metro.common.React;
-    const RN = metro.common.ReactNative;
-    const platforms = platformsOf(userId);
-    if (!platforms.length) return null;
-    return React.createElement(
-      RN.View,
-      {
-        key: "platform-indicators-inline",
-        __platformIndicatorsIcons: true,
-        style: { flexDirection: "row", alignItems: "center", marginLeft: 4 },
-      },
-      ...platforms.map((p) => platformIcon(p.platform, iconColor(p), 16))
+          })
+        )
     );
   }
 
   function findInTree(node, predicate, depth) {
-    if (!node || typeof node !== "object" || (depth || 0) > 12) return null;
+    if (!node || typeof node !== "object" || (depth || 0) > 14) return null;
     try {
       if (predicate(node)) return node;
     } catch (e) {}
@@ -331,45 +132,98 @@
     return null;
   }
 
-  const patchedNodes = new WeakSet();
-  function alreadyHasIcons(res) {
-    if (!res || typeof res !== "object") return true;
-    if (patchedNodes.has(res)) return true;
-    return !!findInTree(
-      res,
-      (m) =>
-        m.key === "platform-indicators-inline" ||
-        (m.props && m.props.__platformIndicatorsIcons)
-    );
+  let unpatches = [];
+  function addUnpatch(unpatch) {
+    if (typeof unpatch === "function") unpatches.push(unpatch);
   }
 
-  // Igual ao PlatformIndicators original: ícones do lado do nome no perfil.
+  // Ícones do lado do nome (perfil e onde o nome aparece).
+  // Sem mexer no elemento original: embrulha num View novo, pra não
+  // acumular ícone a cada renderização.
   function patchDisplayName() {
-    try {
-      const DisplayName = metro.findByProps && metro.findByProps("DisplayName");
-      if (!DisplayName || !patcher.after) return false;
-      const unpatch = patcher.after("DisplayName", DisplayName, (args, res) => {
+    const DisplayName = metro.findByProps("DisplayName");
+    if (!DisplayName) return false;
+    addUnpatch(
+      patcher.after("DisplayName", DisplayName, (args, res) => {
         try {
-          if (!setting("enabled") || !setting("profileUsername") || !res) return res;
+          if (!setting("profileUsername") || !res) return res;
           const user = args && args[0] && args[0].user;
           if (!user || !user.id) return res;
-          if (alreadyHasIcons(res)) return res;
-          const icons = inlineIconsElement(user.id);
-          if (!icons) return res;
-          patchedNodes.add(res);
-          const row = findInTree(
+          return React.createElement(
+            RN.View,
+            { style: { flexDirection: "row", alignItems: "center" } },
             res,
-            (m) => m.props && m.props.style && m.props.style.flexDirection === "row"
+            React.createElement(StatusIcons, { userId: user.id })
           );
-          if (row && Array.isArray(row.props.children)) {
-            row.props.children.push(icons);
-          }
-          return res;
         } catch (e) {
           return res;
         }
-      });
-      if (unpatch) unpatches.push(unpatch);
+      })
+    );
+    return true;
+  }
+
+  // Ícones na lista de membros e DMs.
+  function patchUserRows() {
+    let patched = false;
+    const rowPatch = (args, res) => {
+      try {
+        if (!setting("userList") || !res) return res;
+        const user = args && args[0] && args[0].user;
+        if (!user || !user.id) return res;
+        if (res.props && res.props.label !== undefined) {
+          return React.cloneElement(res, {
+            label: React.createElement(
+              RN.View,
+              { style: { flexDirection: "row", alignItems: "center" } },
+              res.props.label,
+              React.createElement(StatusIcons, { userId: user.id })
+            ),
+          });
+        }
+        return res;
+      } catch (e) {
+        return res;
+      }
+    };
+    try {
+      const rows = metro.findByTypeNameAll("UserRow") || [];
+      for (const UserRow of rows) {
+        addUnpatch(patcher.after("type", UserRow, rowPatch));
+        patched = true;
+      }
+    } catch (e) {}
+    return patched;
+  }
+
+  // Ícones no topo da DM.
+  function patchDmTopBar() {
+    try {
+      const ChannelHeader = metro.findByName("ChannelHeader", false);
+      if (!ChannelHeader) return false;
+      addUnpatch(
+        patcher.after("default", ChannelHeader, (args, res) => {
+          try {
+            if (!setting("dmTopBar") || !res) return res;
+            if (!res.type || !res.type.type || res.type.type.name !== "PrivateChannelHeader")
+              return res;
+            const userNode = findInTree(
+              res,
+              (m) => m.props && m.props.user && m.props.user.id
+            );
+            const userId = userNode && userNode.props.user.id;
+            if (!userId) return res;
+            return React.createElement(
+              RN.View,
+              { style: { flexDirection: "row", alignItems: "center" } },
+              React.createElement(RN.View, { style: { flex: 1 } }, res),
+              React.createElement(StatusIcons, { userId })
+            );
+          } catch (e) {
+            return res;
+          }
+        })
+      );
       return true;
     } catch (e) {
       return false;
@@ -379,83 +233,26 @@
   // Esconde o celularzinho padrão do indicador de presença.
   function patchStatus() {
     try {
-      const Status = metro.findByName && metro.findByName("Status", false);
-      if (!Status || !patcher.before) return false;
-      const unpatch = patcher.before("default", Status, (args) => {
-        try {
-          if (!setting("enabled") || !setting("removeDefaultMobile")) return;
-          if (args && args[0]) args[0].isMobileOnline = false;
-        } catch (e) {}
-      });
-      if (unpatch) unpatches.push(unpatch);
+      const Status = metro.findByName("Status", false);
+      if (!Status) return false;
+      addUnpatch(
+        patcher.before("default", Status, (args) => {
+          try {
+            if (!setting("removeDefaultMobile")) return;
+            if (args && args[0]) args[0].isMobileOnline = false;
+          } catch (e) {}
+        })
+      );
       return true;
     } catch (e) {
       return false;
     }
   }
 
-  function patchAvatar() {
-    try {
-      if (!patcher || !patcher.after) return false;
-      const candidates = [];
-      try {
-        const byName = metro.findByName && metro.findByName("Avatar", false);
-        if (byName) candidates.push(byName);
-      } catch (e) {}
-      try {
-        const byProps = metro.findByProps && metro.findByProps("Avatar");
-        if (byProps) candidates.push(byProps);
-      } catch (e) {}
-      let patched = false;
-      for (const candidate of candidates) {
-        const target =
-          candidate && typeof candidate.default === "function"
-            ? candidate
-            : typeof candidate === "function"
-              ? { default: candidate }
-              : null;
-        if (!target) continue;
-        const unpatch = patcher.after("default", target, (args, res) => {
-          try {
-            if (!setting("enabled") || !setting("avatarIcons") || !res) return res;
-            const props = (args && args[0]) || {};
-            const userId =
-              (props.user && props.user.id) || props.userId || props.id;
-            if (!userId) return res;
-            if (props.status === undefined && !props.showStatus && !props.isMobileOnline)
-              return res;
-            const icons = platformIconsElement(userId, props.size);
-            if (!icons) return res;
-            const React = metro.common.React;
-            const RN = metro.common.ReactNative;
-            return React.createElement(
-              RN.View,
-              { style: { position: "relative" } },
-              res,
-              icons
-            );
-          } catch (e) {
-            return res;
-          }
-        });
-        if (unpatch) {
-          unpatches.push(unpatch);
-          patched = true;
-        }
-      }
-      return patched;
-    } catch (e) {
-      return false;
-    }
-  }
-
   function Settings() {
-    const React = metro.common.React;
-    const RN = metro.common.ReactNative;
     const [, setTick] = React.useState(0);
     const refresh = () => setTick((t) => t + 1);
-
-    const row = (label, hint, control) =>
+    const row = (label, key) =>
       React.createElement(
         RN.View,
         {
@@ -468,104 +265,58 @@
           },
         },
         React.createElement(
-          RN.View,
-          { style: { flex: 1, paddingRight: 12 } },
-          React.createElement(RN.Text, { style: { color: "#fff", fontSize: 16 } }, label),
-          hint
-            ? React.createElement(RN.Text, { style: { color: "#b5bac1", fontSize: 13, marginTop: 2 } }, hint)
-            : null
+          RN.Text,
+          { style: { color: "#fff", fontSize: 16, flex: 1, paddingRight: 12 } },
+          label
         ),
-        control
+        React.createElement(RN.Switch, {
+          value: !!setting(key),
+          onValueChange: (value) => {
+            storage[key] = value;
+            refresh();
+          },
+        })
       );
-
     return React.createElement(
       RN.ScrollView,
       { style: { flex: 1 } },
-      row(
-        "Mostrar plataformas no perfil",
-        "Ao abrir o perfil de alguém, mostra 🖥️ desktop, 📱 celular, 🌐 web, 🎮 console e 🥽 VR.",
-        React.createElement(RN.Switch, {
-          value: !!setting("enabled"),
-          onValueChange: (value) => {
-            storage.enabled = value;
-            refresh();
-          },
-        })
-      ),
-      row(
-        "Ícones do lado do nome no perfil",
-        "Igual ao PlatformIndicators original.",
-        React.createElement(RN.Switch, {
-          value: !!setting("profileUsername"),
-          onValueChange: (value) => {
-            storage.profileUsername = value;
-            refresh();
-          },
-        })
-      ),
-      row(
-        "Ícones na lista de membros e DMs",
-        null,
-        React.createElement(RN.Switch, {
-          value: !!setting("userList"),
-          onValueChange: (value) => {
-            storage.userList = value;
-            refresh();
-          },
-        })
-      ),
-      row(
-        "Símbolo no cantinho do avatar",
-        "No lugar da bolinha de presença.",
-        React.createElement(RN.Switch, {
-          value: !!setting("avatarIcons"),
-          onValueChange: (value) => {
-            storage.avatarIcons = value;
-            refresh();
-          },
-        })
-      ),
-      row(
-        "Esconder o celularzinho padrão",
-        "O indicador normal de celular some, porque o ícone já mostra.",
-        React.createElement(RN.Switch, {
-          value: !!setting("removeDefaultMobile"),
-          onValueChange: (value) => {
-            storage.removeDefaultMobile = value;
-            refresh();
-          },
-        })
-      ),
-      row(
-        "Usuários acompanhados",
-        clientStatusByUser.size + " com plataforma conhecida nesta sessão.",
-        null
-      )
+      row("Mostrar ícones no topo da DM", "dmTopBar"),
+      row("Mostrar ícones na lista de membros e DMs", "userList"),
+      row("Mostrar ícones no perfil", "profileUsername"),
+      row("Esconder o celularzinho padrão", "removeDefaultMobile")
     );
   }
 
   return {
     onLoad() {
-      subscribeAll();
-      const ok = patchProfileSheet();
-      patchAvatar();
-      patchDisplayName();
-      patchStatus();
+      const parts = [
+        ["nome", patchDisplayName],
+        ["lista", patchUserRows],
+        ["topo da DM", patchDmTopBar],
+        ["status", patchStatus],
+      ];
+      const failed = [];
+      for (const [name, fn] of parts) {
+        try {
+          if (!fn()) failed.push(name);
+        } catch (e) {
+          failed.push(name);
+          if (logger && logger.error) logger.error("PlatformIndicators", name, e);
+        }
+      }
       toast(
-        ok
-          ? "PlatformIndicators v0.3.1 ativado"
-          : "PlatformIndicators: não consegui preparar o perfil"
+        failed.length
+          ? "PlatformIndicators v0.4.0 ativado (sem: " + failed.join(", ") + ")"
+          : "PlatformIndicators v0.4.0 ativado"
       );
     },
     onUnload() {
-      unsubscribeAll();
       for (const unpatch of unpatches) {
         try {
           unpatch();
         } catch (e) {}
       }
       unpatches = [];
-      clientStatusByUser.clear();
     },
     settings: Settings,
   };
