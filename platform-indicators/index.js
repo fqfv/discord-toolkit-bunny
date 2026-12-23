@@ -65,7 +65,12 @@
               session && session.clientInfo && session.clientInfo.client;
             if (client && client !== "unknown") statuses[client] = session.status;
           }
-          return statuses;
+          const PresenceStore = metro.findByStoreName("PresenceStore");
+          const state =
+            PresenceStore && PresenceStore.getState && PresenceStore.getState();
+          const fromPresence =
+            state && state.clientStatuses && state.clientStatuses[userId];
+          return { ...(fromPresence || {}), ...statuses };
         }
       }
       const PresenceStore = metro.findByStoreName("PresenceStore");
@@ -321,8 +326,8 @@
       } catch (e) {}
       toast(
         failed.length
-          ? "PlatformIndicators v0.4.1 ativado (sem: " + failed.join(", ") + ")"
-          : "PlatformIndicators v0.4.1 ativado"
+          ? "PlatformIndicators v0.4.2 ativado (sem: " + failed.join(", ") + ")"
+          : "PlatformIndicators v0.4.2 ativado"
       );
     },
     onUnload() {

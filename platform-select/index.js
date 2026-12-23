@@ -6,7 +6,7 @@
   // web, desktop, celular, console ou VR. A plataforma é definida na
   // conexão com o gateway (identify), então vale a partir da próxima
   // reconexão (fechar e abrir o app, por exemplo).
-  const { metro, plugin, ui, logger } = vendetta;
+  const { metro, patcher, plugin, ui, logger } = vendetta;
   const storage = (plugin && plugin.storage) || {};
 
   const PLATFORMS = [
@@ -88,6 +88,91 @@
       }
     } catch (e) {}
     originalSend = null;
+  }
+
+  // No celular o identify vai em formato binário (ETF), não JSON, então
+  // o hook do WebSocket sozinho não pega. Aqui a gente troca as
+  // properties na fonte: nas super properties e no _doIdentify do
+  // gateway, antes de ele montar o payload.
+  function applyProfile(properties) {
+    if (!properties || typeof properties !== "object") return properties;
+    const profile = selectedProfile();
+    const prefix =
+      "$browser" in properties || "$device" in properties || "$os" in properties
+        ? "$"
+        : "";
+    properties[prefix + "os"] = profile.os;
+    properties[prefix + "browser"] = profile.browser;
+    properties[prefix + "device"] = profile.device;
+    return properties;
+  }
+
+  let unpatches = [];
+
+  function patchSuperProperties() {
+    let patched = false;
+    const candidates = [];
+    try {
+      const byProps = metro.findByProps("getSuperProperties");
+      if (byProps) candidates.push(byProps);
+    } catch (e) {}
+    try {
+      const byProps = metro.findByProps("getSuperPropertiesBase64");
+      if (byProps && !candidates.includes(byProps)) candidates.push(byProps);
+    } catch (e) {}
+    for (const mod of candidates) {
+      if (typeof mod.getSuperProperties === "function") {
+        const unpatch = patcher.after("getSuperProperties", mod, (args, res) => {
+          try {
+            if (setting("enabled")) applyProfile(res);
+          } catch (e) {}
+          return res;
+        });
+        if (unpatch) {
+          unpatches.push(unpatch);
+          patched = true;
+        }
+      }
+    }
+    return patched;
+  }
+
+  function patchIdentify() {
+    let patched = false;
+    const candidates = [];
+    for (const prop of ["_doIdentify", "doIdentify"]) {
+      try {
+        const mod = metro.findByProps(prop);
+        if (mod && !candidates.includes(mod)) candidates.push([prop, mod]);
+      } catch (e) {}
+    }
+    for (const [prop, mod] of candidates) {
+      const unpatch = patcher.before(prop, mod, function (args) {
+        try {
+          if (!setting("enabled")) return;
+          const targets = [this, ...(args || [])];
+          for (const target of targets) {
+            if (!target || typeof target !== "object") continue;
+            for (const key of Object.keys(target)) {
+              const value = target[key];
+              if (
+                value &&
+                typeof value === "object" &&
+                ("browser" in value || "$browser" in value)
+              ) {
+                applyProfile(value);
+              }
+            }
+            if ("browser" in target || "$browser" in target) applyProfile(target);
+          }
+        } catch (e) {}
+      });
+      if (unpatch) {
+        unpatches.push(unpatch);
+        patched = true;
+      }
+    }
+    return patched;
   }
 
   function Settings() {
@@ -177,10 +262,30 @@
 
   return {
     onLoad() {
+      try {
+        const previous = globalThis.__platformSelectUnpatches;
+        if (Array.isArray(previous)) {
+          for (const unpatch of previous) {
+            try {
+              unpatch();
+            } catch (e) {}
+          }
+        }
+      } catch (e) {}
       const ok = hookWebSocket();
+      let extra = false;
+      try {
+        extra = patchSuperProperties() || extra;
+      } catch (e) {}
+      try {
+        extra = patchIdentify() || extra;
+      } catch (e) {}
+      try {
+        globalThis.__platformSelectUnpatches = unpatches;
+      } catch (e) {}
       toast(
-        ok
-          ? "PlatformSelect v0.1.0 ativado (" +
+        ok || extra
+          ? "PlatformSelect v0.2.0 ativado (" +
               (PLATFORMS.find((p) => p.id === setting("platform")) || PLATFORMS[0]).label +
               ")"
           : "PlatformSelect: não consegui preparar a troca"
@@ -188,6 +293,12 @@
     },
     onUnload() {
       unhookWebSocket();
+      for (const unpatch of unpatches) {
+        try {
+          unpatch();
+        } catch (e) {}
+      }
+      unpatches = [];
     },
     settings: Settings,
   };
