@@ -1,0 +1,1 @@
+{"name": "VoxLume", "description": "Escreve em português com /falar e ele traduz e fala na call (TTS). Port do Discord Toolkit.", "authors": [{"name": "Lucas"}, {"name": "furshe"}], "main": "index.js", "hash": "0fe4e6c012d6cb8dc539c44298c7f061c9e3ff0a63a53b3c2eca75741f10fd4b", "vendetta": {"icon": "ic_voice_24px"}}
